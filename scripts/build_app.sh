@@ -160,7 +160,9 @@ APP_DIR="$ROOT/build/voitta_desktop/macos/app/Voitta Desktop.app"
 # moved it) still has its folder but lacks the app code or the Python it
 # runs; `briefcase update` then dies on the missing Contents/Resources/app.
 # Treat that like no bundle: start build/ for this app over and create it.
-if [ -d "$APP_DIR" ] && [ "$CLEAN" -eq 0 ] && \
+# With the bundle gone but briefcase's template left (briefcase.toml beside
+# it), `briefcase create` refuses to overwrite the template: same remedy.
+if [ "$CLEAN" -eq 0 ] && [ -d "$ROOT/build/voitta_desktop/macos/app" ] && \
    { [ ! -d "$APP_DIR/Contents/Resources/app" ] || [ ! -d "$APP_DIR/Contents/Frameworks/Python.framework" ]; }; then
   echo "[build_app] $APP_DIR is incomplete; recreating it..."
   rm -rf "$ROOT/build/voitta_desktop/macos/app"
