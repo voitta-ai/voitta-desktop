@@ -141,15 +141,23 @@ class LlmAccounts:
             task.add_done_callback(self._background.discard)
 
     async def _refresh_loop(self):
-        for account in self.store.list():
-            if not account.get("catalog") and account["status"] != "needs_login":
-                self._fetch_catalog_soon(account["id"])
         while True:
             try:
                 await self.router.refresh_expiring()
             except Exception:
                 log.exception("token refresh sweep failed")
+            self._refresh_stale_catalogs()
             await asyncio.sleep(config.REFRESH_SWEEP_EVERY_S)
+
+    def _refresh_stale_catalogs(self) -> list[str]:
+        """Model lists go stale as providers add models: re-read each signed-in
+        account's once a day (and at start, any never read)."""
+        stale = [a["id"] for a in self.store.list()
+                 if a["status"] != "needs_login"
+                 and time.time() - ((a.get("catalog") or {}).get("fetched_at") or 0) > config.CATALOG_MAX_AGE_S]
+        for account_id in stale:
+            self._fetch_catalog_soon(account_id)
+        return stale
 
     # ---- the page ----------------------------------------------------------------
 

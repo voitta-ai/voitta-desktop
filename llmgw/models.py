@@ -19,7 +19,60 @@ import aiohttp
 from . import oauth, providers
 from .common import Unsupported
 
-CODEX_CLIENT_VERSION = "0.160.0"
+# OpenAI lists a model to a Codex client only from the version that knows it
+# (gpt-6.2-* appear from 0.170.0, not to 0.160.0). Ask as the Codex CLI the
+# user has installed; without one, as the newest version this build knows.
+CODEX_CLIENT_VERSION = "0.170.0"
+_codex_version: tuple[float, str] | None = None   # (read at, version)
+_VERSION_RE = re.compile(r"\b(\d+\.\d+\.\d+)\b")
+
+
+def _version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in v.split("."))
+
+
+def codex_client_version() -> str:
+    """The installed Codex CLI's version (re-read hourly), never older than
+    CODEX_CLIENT_VERSION: an old CLI would hide models the account has."""
+    global _codex_version
+    if _codex_version and time.time() - _codex_version[0] < 3600:
+        return _codex_version[1]
+    version = CODEX_CLIENT_VERSION
+    for found in (_installed_codex_version(), _cached_codex_version()):
+        if found and _version_key(found) > _version_key(version):
+            version = found
+    _codex_version = (time.time(), version)
+    return version
+
+
+def _installed_codex_version() -> str | None:
+    import os
+    import shutil
+    import subprocess
+    path = os.pathsep.join([os.environ.get("PATH", "")] + [os.path.expanduser(d) for d in (
+        "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")])
+    codex = shutil.which("codex", path=path)
+    if not codex:
+        return None
+    try:
+        out = subprocess.run([codex, "--version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = _VERSION_RE.search(out)
+    return m.group(1) if m else None
+
+
+def _cached_codex_version() -> str | None:
+    """The version Codex itself last listed models as (~/.codex/models_cache.json):
+    found even when `codex` isn't on any PATH this app can see."""
+    import json
+    import os
+    try:
+        with open(os.path.expanduser("~/.codex/models_cache.json")) as f:
+            v = json.load(f).get("client_version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if isinstance(v, str) and _VERSION_RE.fullmatch(v) else None
 # Claude Code's /effort levels, weakest first. Provider levels are matched
 # against this order when a requested level isn't supported.
 EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
@@ -62,7 +115,9 @@ async def _get(http, url, headers) -> dict:
 async def _codex(http, base, creds) -> list[dict]:
     headers = {"Authorization": f"Bearer {creds['access_token']}",
                "chatgpt-account-id": creds.get("account_id") or "", "originator": "codex_cli_rs"}
-    data = await _get(http, f"{base}/models?client_version={CODEX_CLIENT_VERSION}", headers)
+    import asyncio
+    version = await asyncio.to_thread(codex_client_version)
+    data = await _get(http, f"{base}/models?client_version={version}", headers)
     models = sorted((m for m in data.get("models", []) if m.get("visibility", "list") == "list"),
                     key=lambda m: m.get("priority", 999))
     out = []

@@ -27,6 +27,7 @@ class FakeUpstream:
         # Characters of filler in the final response.completed event: the real
         # one carries the whole response on one line, over 512 KiB on long sessions.
         self.completed_padding = 0
+        self.codex_client_versions: list[str] = []  # client_version of each /codex/models
 
     def app(self) -> web.Application:
         app = web.Application()
@@ -43,7 +44,7 @@ class FakeUpstream:
         return app
 
     async def codex_models(self, request):
-        assert request.query["client_version"]
+        self.codex_client_versions.append(request.query["client_version"])
         return web.json_response({"models": [
             {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 1,
              "supported_reasoning_levels": [{"effort": "low"}]},

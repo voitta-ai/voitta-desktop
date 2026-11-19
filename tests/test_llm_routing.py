@@ -326,8 +326,10 @@ async def test_claude_invite_link_and_code(env, monkeypatch, tmp_path):
         assert st["invites"] == [] and [a["label"] for a in st["accounts"]] == ["alice@x.com"]
 
 
-async def test_catalogs_and_effort(env):
+async def test_catalogs_and_effort(env, monkeypatch):
     fake, store, client, base = env
+    from llmgw import models
+    monkeypatch.setattr(models, "codex_client_version", lambda: "0.181.0")
     codex, _ = use(store, "openai", "u:acc", "me", {"access_token": "t", "refresh_token": "r", "account_id": "a",
                                                     "expires_at": time.time() + 3600}, base_url=f"{base}/codex")
     use(store, "mistral", "k", "mi", {"api_key": "sk"}, base_url=f"{base}/v1")
@@ -337,6 +339,7 @@ async def test_catalogs_and_effort(env):
         assert r.status == 200, await r.text()
     cat = {a["id"]: [m["id"] for m in a["catalog"]["models"]] for a in store.list()}
     assert cat["openai:u:acc"] == ["gpt-6", "gpt-6-luna", "gpt-5.5"]  # hidden dropped, priority order
+    assert fake.codex_client_versions == ["0.181.0"]  # listed as the Codex the user has
     # no hardcoded defaults: empty tiers were filled from the provider's own list
     assert store.get("openai:u:acc")["models"] == {"big": "gpt-6", "small": "gpt-6-luna"}
     assert all(m for a in store.list() for m in a["models"].values())

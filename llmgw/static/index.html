@@ -69,6 +69,8 @@
   td.acct b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .acts { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
   .acts button { white-space: nowrap; }
+  .row-result { margin-top: 6px; font-size: 12px; max-width: 160px; overflow-wrap: anywhere; }
+  .row-result.ok { color: var(--ok); } .row-result.bad { color: var(--bad); }
 </style>
 </head>
 <body>
@@ -162,8 +164,47 @@ function banner(text, cls) {
   $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : "";
 }
 
+// A signed-out subscription can't be renewed (the provider rejected its
+// refresh token): it offers the login that brings it back instead. Someone
+// else's account (added through an invite) needs a new invite, not a login in
+// this browser, which would add whoever is signed in here.
+function relogin(a) {
+  if (a.status !== "needs_login" || !a.expires_at) return null;
+  const invited = !!a.info?.invited_as;
+  if (a.provider === "claude") return invited ? { kind: "claude-invite", label: "New invite link" }
+                                              : { kind: "claude-login", label: "Log in again" };
+  if (a.provider === "openai") return invited ? { kind: "openai-invite", label: "New device code" }
+                                              : { kind: "openai-login", label: "Log in again" };
+  return null;
+}
+
+function rowActions(a) {
+  const id = esc(a.id), again = relogin(a);
+  if (again) {
+    return `<button class="small primary" data-relogin="${id}">${again.label}</button>
+      <button class="small" data-del="${id}">Remove</button>`;
+  }
+  return `<button class="small" data-test="${id}">Test</button>
+    ${a.models ? `<button class="small" data-models="${id}" title="Reload the model list from the provider">↻ Models</button>` : ""}
+    ${a.expires_at ? `<button class="small" data-refresh="${id}" title="Renew the access token now">Renew token</button>` : ""}
+    <button class="small" data-del="${id}">Remove</button>`;
+}
+
+// What the last button press in a row came to, shown in that row (the page
+// banner is often scrolled out of sight). Cleared after a while.
+const rowResults = {};
+function rowResult(id) {
+  const r = rowResults[id];
+  if (!r || Date.now() - r.at > 20000) return "";
+  return `<div class="row-result ${r.ok ? "ok" : "bad"}" title="${esc(r.text)}">${esc(r.text)}</div>`;
+}
+function setRowResult(id, ok, text) {
+  rowResults[id] = { ok, text, at: Date.now() };
+  renderAccounts();
+}
+
 function statusCell(a) {
-  if (a.status === "needs_login") return `<span class="pill bad">log in again</span>`;
+  if (a.status === "needs_login") return `<span class="pill bad" title="${esc(a.status_detail || "")}">signed out</span>`;
   if (a.status === "limited") return `<span class="pill bad" title="${esc(a.status_detail)}">quota used up</span> <span class="muted">${esc(a.status_detail.split("; ").pop())}</span>`;
   if (a.status === "error") return `<span class="pill warn" title="${esc(a.status_detail)}">refresh error</span>`;
   if (a.expires_at) {
@@ -234,12 +275,7 @@ function renderAccounts() {
       <td class="acct"><b title="${esc(a.label)}">${esc(a.label)}</b>${extra}</td>
       <td>${statusCell(a)}</td>
       <td>${models}</td>
-      <td><div class="acts">
-        <button class="small" data-test="${esc(a.id)}">Test</button>
-        ${a.models ? `<button class="small" data-models="${esc(a.id)}" title="Reload the model list from the provider">↻ Models</button>` : ""}
-        ${a.expires_at ? `<button class="small" data-refresh="${esc(a.id)}" title="Renew the access token now">Renew token</button>` : ""}
-        <button class="small" data-del="${esc(a.id)}">Remove</button>
-      </div></td></tr>`;
+      <td><div class="acts">${rowActions(a)}</div>${rowResult(a.id)}</td></tr>`;
   });
   const asIs = `<tr class="${state.active === "as-is" ? "active" : ""}">
       <td><input type="radio" name="active" data-act="as-is" ${state.active === "as-is" ? "checked" : ""}></td>
@@ -614,21 +650,53 @@ $("accounts").addEventListener("click", async (e) => {
     } else if (t.dataset.del) {
       if (!confirm("Remove this account and its stored credentials?")) return;
       await api("DELETE", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.del)}`);
-    } else if (t.dataset.refresh) {
-      await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.refresh)}/refresh`);
-      banner("Token refreshed", "ok");
-    } else if (t.dataset.models) {
+    } else if (t.dataset.relogin) {
+      await startRelogin(state.accounts.find((x) => x.id === t.dataset.relogin));
+      return;
+    } else if (t.dataset.refresh || t.dataset.models || t.dataset.test) {
+      const id = t.dataset.refresh || t.dataset.models || t.dataset.test;
+      const what = t.dataset.refresh ? "refresh" : t.dataset.models ? "models" : "test";
       t.disabled = true; t.textContent = "…";
-      const r = await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.models)}/models`);
-      banner(`Loaded ${r.count} models`, "ok");
-    } else if (t.dataset.test) {
-      t.disabled = true; t.textContent = "…";
-      const r = await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.test)}/test`);
-      banner(r.ok ? `Test ok in ${r.ms} ms, reply: "${r.reply}"` : `Test failed (${r.status}): ${r.error}`, r.ok ? "ok" : "bad");
+      try {
+        const r = await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(id)}/${what}`);
+        if (what === "refresh") setRowResult(id, true, "Token renewed");
+        else if (what === "models") setRowResult(id, true, `${r.count} models loaded`);
+        else setRowResult(id, r.ok, r.ok ? `Test ok in ${r.ms} ms: "${r.reply}"` : `Test failed (${r.status}): ${r.error}`);
+      } catch (err) {
+        setRowResult(id, false, err.message);
+      }
     } else return;
     load();
   } catch (err) { banner(err.message, "bad"); load(); }
 });
+
+async function startRelogin(a) {
+  const again = a && relogin(a);
+  if (!again) return;
+  const who = a.info?.invited_as || a.label;
+  if (again.kind === "claude-login" || again.kind === "openai-login") {
+    // The same browser login as "Log in with …" above; logging in to the same
+    // account replaces this row's tokens.
+    const link = document.createElement("a");
+    link.href = `/_voitta/llm/login/${again.kind === "claude-login" ? "claude" : "openai"}`;
+    link.setAttribute("data-external", "");
+    link.target = "_blank";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setRowResult(a.id, true, "Finish the login in your browser; this row updates when it's done.");
+  } else if (again.kind === "claude-invite") {
+    const r = await api("POST", "/_voitta/llm/api/invites", { note: who });
+    await copy(INVITE_MESSAGE(r.url), "Message with link");
+    setRowResult(a.id, true, `New invite link copied: send it to ${who}, paste the code they send back below.`);
+    load();
+  } else {
+    const r = await api("POST", "/_voitta/llm/api/device-invites", { note: who });
+    await copy(DEVICE_MESSAGE(r.invite), "Message with link and code");
+    setRowResult(a.id, true, `New device code copied: send it to ${who}; this row updates when they approve.`);
+    load();
+  }
+}
 
 $("accounts").addEventListener("focusin", (e) => { if (e.target.classList.contains("model")) editing = true; });
 
