@@ -25,7 +25,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import config, conversations, oauth, providers, window_header
+from . import config, conversations, images, oauth, providers, window_header
 from .context import ContextRecorder
 from .router import _SAFE_ID, Router, RoutingJournal
 from .store import AS_IS, AccountStore, SessionPicks, public_view
@@ -39,6 +39,27 @@ MOD_DIR = Path(__file__).parent / "mod"
 MOD_MARKETPLACE, MOD_NAME = "voitta", "voitta-llm"
 # A GUI app's PATH has none of the places `claude` is installed to.
 _CLAUDE_DIRS = ("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin")
+
+
+def _with_images(view: dict, account: dict) -> dict:
+    """The account view plus what the Images control shows: the setting, and
+    per model in use the limit applied and where it comes from."""
+    if account.get("kind") == "as_is":
+        return view
+    mapping = account.get("models") or {}
+    # A Background model answered by another account follows that account's limits.
+    used = [(tier, mapping[tier]) for tier in ("big", "small")
+            if mapping.get(tier) and not (tier == "small" and mapping.get("small_via"))]
+    if account.get("models") is None:  # native Claude: no mapping; show what was learned
+        used = [(None, m) for m in (account.get("image_limits") or {})]
+    per_model = []
+    for tier, model in used:
+        limit, source = images.limit_for(account, model)
+        learned = (account.get("image_limits") or {}).get(model)
+        per_model.append({"tier": tier, "model": model, "limit": limit, "source": source,
+                          "learned": learned})
+    view["images"] = {"setting": images.setting(account), "models": per_model}
+    return view
 
 
 def _same_origin(handler):
@@ -59,6 +80,7 @@ class LlmAccounts:
         self.port = port
         self.ui_url = f"http://localhost:{port}{PREFIX}/"
         self.self_origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
+        providers.SERVICES.load(data_dir / "services.json")
         self.store = AccountStore(data_dir / "accounts.json")
         self.picks = SessionPicks(data_dir / "sessions.json")
         self.pending = oauth.PendingLogins(data_dir / "invites.json")
@@ -119,6 +141,9 @@ class LlmAccounts:
         r.add_delete(p + "/api/device-invites/{id}", self.cancel_device_invite)
         r.add_post(p + "/api/login/claude/manual", self.claude_manual_finish)
         r.add_post(p + "/api/accounts", self.add_api_key_account)
+        r.add_post(p + "/api/services", self.add_service)
+        r.add_delete(p + "/api/services/{id}", self.remove_service)
+        r.add_post(p + "/api/services/{id}/restore", self.restore_service)
         r.add_post(p + "/api/accounts/{id}/activate", self.activate)
         r.add_get(p + "/api/llm/options", self.llm_options)
         r.add_put(p + "/api/llm/sessions/{session}", self.llm_pick)
@@ -130,6 +155,7 @@ class LlmAccounts:
         r.add_post(p + "/api/accounts/{id}/refresh", self.refresh)
         r.add_post(p + "/api/accounts/{id}/test", self.test_account)
         r.add_post(p + "/api/accounts/{id}/models", self.refresh_models)
+        r.add_post(p + "/api/accounts/{id}/image-limits/forget", self.forget_image_limit)
         r.add_patch(p + "/api/accounts/{id}", self.update_account)
         r.add_delete(p + "/api/accounts/{id}", self.delete_account)
 
@@ -151,10 +177,15 @@ class LlmAccounts:
 
     def _refresh_stale_catalogs(self) -> list[str]:
         """Model lists go stale as providers add models: re-read each signed-in
-        account's once a day (and at start, any never read)."""
-        stale = [a["id"] for a in self.store.list()
-                 if a["status"] != "needs_login"
-                 and time.time() - ((a.get("catalog") or {}).get("fetched_at") or 0) > config.CATALOG_MAX_AGE_S]
+        account's once a day (and at start, any never read, and any Venice list
+        saved before it carried prices)."""
+        def stale_list(a):
+            catalog = a.get("catalog") or {}
+            if time.time() - (catalog.get("fetched_at") or 0) > config.CATALOG_MAX_AGE_S:
+                return True
+            listed = catalog.get("models") or []
+            return a["provider"] == "venice" and bool(listed) and not any("price" in m for m in listed)
+        stale = [a["id"] for a in self.store.list() if a["status"] != "needs_login" and stale_list(a)]
         for account_id in stale:
             self._fetch_catalog_soon(account_id)
         return stale
@@ -169,13 +200,21 @@ class LlmAccounts:
 
     @_same_origin
     async def state(self, request):
+        # The answer holds API keys in full. A page on another site that got
+        # its name pointed at 127.0.0.1 (DNS rebinding) sends no Origin on a
+        # same-origin GET, but its own Host.
+        if request.host.split(":")[0] not in ("localhost", "127.0.0.1"):
+            return web.json_response({"error": "unknown host"}, status=403)
+        known = {**providers.PRESETS, **providers.SERVICES.custom}
         return web.json_response({
             "port": self.port,
             "active": self.store.active_id,
-            "accounts": [public_view(a) for a in self.store.list()],
+            "accounts": [_with_images(public_view(a), a) for a in self.store.list()],
             "windows": self._windows_view(),
-            "presets": {k: {"label": p["label"], "auth": p["auth"], "base_url": p["base_url"],
-                            "models": p["models"]} for k, p in providers.PRESETS.items()},
+            "presets": {k: {"label": p["label"], "auth": p["auth"], "base_url": p["base_url"], "kind": p["kind"],
+                            "models": p["models"]} for k, p in known.items()},
+            "services": self._services_view(),
+            "service_kinds": providers.SERVICE_KINDS,
             "requests": list(self.router.requests)[:50],
             "invites": self.pending.invites("claude"),
             "device_invites": self._device_view(),
@@ -389,7 +428,7 @@ class LlmAccounts:
         if account["kind"] == "as_is":
             provider_label = "Claude Code's own login"
         else:
-            provider_label = providers.PRESETS.get(account["provider"], {}).get("label", account["provider"])
+            provider_label = (providers.SERVICES.get(account["provider"]) or {}).get("label", account["provider"])
         return {"id": account["id"], "label": account["label"], "provider": account["provider"],
                 "provider_label": provider_label, "status": account["status"],
                 "status_detail": account.get("status_detail", ""),
@@ -627,6 +666,9 @@ class LlmAccounts:
             p = providers.preset(provider)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
+        if provider in providers.SERVICES.hidden:
+            return web.json_response({"error": f"{p['label']} was removed; restore it under Services first"},
+                                     status=400)
         key = (data.get("api_key") or "").strip()
         base_url = (data.get("base_url") or p["base_url"]).strip()
         if p["auth"] != "api_key" or not key or not base_url:
@@ -639,6 +681,50 @@ class LlmAccounts:
         self._fetch_catalog_soon(account["id"])
         return web.json_response({"account": public_view(account), "replaced": replaced})
 
+    # ---- services: which providers accounts can be added for ------------------
+
+    def _services_view(self) -> list[dict]:
+        counts: dict[str, int] = {}
+        for a in self.store.list():
+            counts[a["provider"]] = counts.get(a["provider"], 0) + 1
+        hidden = providers.SERVICES.hidden
+        out = []
+        for k, p in [*providers.PRESETS.items(), *providers.SERVICES.custom.items()]:
+            out.append({"id": k, "label": p["label"], "kind": p["kind"], "auth": p["auth"], "base_url": p["base_url"],
+                        "builtin": k in providers.PRESETS, "hidden": k in hidden, "accounts": counts.get(k, 0)})
+        return out
+
+    @_same_origin
+    async def add_service(self, request):
+        data = await request.json()
+        try:
+            service_id = providers.SERVICES.add(data.get("label") or "", data.get("kind") or "",
+                                                data.get("base_url") or "")
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"id": service_id})
+
+    @_same_origin
+    async def remove_service(self, request):
+        service_id = request.match_info["id"]
+        if not providers.SERVICES.get(service_id):
+            return web.json_response({"error": "no such service"}, status=404)
+        if n := sum(1 for a in self.store.list() if a["provider"] == service_id):
+            return web.json_response({"error": f"remove its {n} account{'s' if n > 1 else ''} first"}, status=409)
+        try:
+            providers.SERVICES.remove(service_id)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True})
+
+    @_same_origin
+    async def restore_service(self, request):
+        try:
+            providers.SERVICES.restore(request.match_info["id"])
+        except KeyError:
+            return web.json_response({"error": "no such removed service"}, status=404)
+        return web.json_response({"ok": True})
+
     @_same_origin
     async def activate(self, request):
         self.store.set_active(self._account(request, allow_as_is=True)["id"])
@@ -649,9 +735,34 @@ class LlmAccounts:
         account = self._account(request)
         data = await request.json()
         options = {**account.get("options", {}), **data["options"]} if "options" in data else None
+        if options and "max_images" in options:
+            v = options["max_images"]
+            if not (v == images.AUTO or (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100)):
+                return web.json_response({"error": "Images must be 'auto' or a number from 0 to 100"}, status=400)
+        if (models_in := data.get("models")) is not None:
+            if not isinstance(models_in, dict) or set(models_in) - {"big", "small", "small_via"} \
+                    or not all(isinstance(v, str) for v in models_in.values()):
+                return web.json_response({"error": "models takes big, small and small_via (strings)"}, status=400)
+            via = models_in.get("small_via")
+            if via == account["id"]:
+                models_in.pop("small_via")
+            elif via and not (via == AS_IS or self.store.get(via)):
+                return web.json_response({"error": f"no such account for the Background model: {via}"}, status=400)
+            elif not via:
+                models_in.pop("small_via", None)
         self.store.update_settings(account["id"], label=data.get("label"), base_url=data.get("base_url"),
                                    models=data.get("models"), options=options)
         return web.json_response({"account": public_view(self.store.get(account["id"]))})
+
+    @_same_origin
+    async def forget_image_limit(self, request):
+        """Forget a learned image limit, e.g. after the provider raised it."""
+        account = self._account(request)
+        model = (await request.json()).get("model")
+        if not isinstance(model, str):
+            return web.json_response({"error": "model is required"}, status=400)
+        self.store.set_image_limit(account["id"], model, None)
+        return web.json_response({"ok": True})
 
     @_same_origin
     async def delete_account(self, request):

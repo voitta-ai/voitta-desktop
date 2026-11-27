@@ -133,6 +133,20 @@ class AccountStore:
         account["updated_at"] = time.time()
         self._save()
 
+    def set_image_limit(self, account_id: str, model: str, limit: int | None):
+        """Remember the image limit a provider refused with for one model
+        (``None`` forgets it). Kept across re-logins, like the models."""
+        account = self._data["accounts"].get(account_id)
+        if not account:
+            return
+        limits = account.setdefault("image_limits", {})
+        if limit is None:
+            if limits.pop(model, None) is None:
+                return
+        else:
+            limits[model] = {"limit": limit, "at": time.time()}
+        self._save()
+
     def set_catalog(self, account_id: str, catalog: dict):
         account = self._data["accounts"].get(account_id)
         if account:
@@ -148,6 +162,8 @@ class AccountStore:
             return
         changed = False
         for tier in ("big", "small"):
+            if tier == "small" and models.get("small_via"):
+                continue  # Background comes from another account; "" there means "as Claude Code asks"
             if not models.get(tier):
                 models[tier] = suggested.get(tier) or (suggested.get("big") if tier == "small" else "")
                 changed |= bool(models[tier])
@@ -207,12 +223,14 @@ class SessionPicks:
 
 
 def public_view(account: dict) -> dict:
-    """The account without secrets, for the UI."""
+    """The account for the UI: OAuth tokens left out; an API key in full,
+    which the user pasted and asked to keep visible."""
     view = {k: v for k, v in account.items() if k != "credentials"}
     creds = account.get("credentials", {})
     if "api_key" in creds:
         key = creds["api_key"]
         view["key_hint"] = f"…{key[-4:]}" if len(key) > 8 else "…"
+        view["api_key"] = key
     if "expires_at" in creds:
         view["expires_at"] = creds["expires_at"]
     return view

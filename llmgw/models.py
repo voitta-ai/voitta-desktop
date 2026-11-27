@@ -142,13 +142,83 @@ def _openai(data: dict, account: dict) -> list[dict]:
         if caps and not (caps.get("completion_chat") and caps.get("function_calling", True)):
             continue  # Mistral lists embedding/OCR models too; Claude Code needs chat + tools
         mid = m["id"]
+        if spec := m.get("model_spec"):
+            # Venice: name, description and capabilities sit in model_spec.
+            vcaps = spec.get("capabilities") or {}
+            if m.get("type", "text") != "text" or not vcaps.get("supportsFunctionCalling") or spec.get("offline"):
+                continue
+            efforts = (vcaps.get("reasoningEffortOptions") or []) if vcaps.get("supportsReasoningEffort") else []
+            out.append({"id": mid, "name": spec.get("name") or mid, "efforts": list(efforts),
+                        "default_effort": vcaps.get("defaultReasoningEffort") if efforts else None,
+                        "description": spec.get("description") or None,
+                        "context_window": spec.get("availableContextTokens") or m.get("context_length"),
+                        "max_images": _venice_max_images(vcaps),
+                        "price": _venice_price(spec.get("pricing"))})
+            continue
         reasoning = account["provider"] == "openai_api" and mid.startswith(("gpt-5", "o1", "o3", "o4"))
         out.append({"id": mid, "name": m.get("name") or mid,
                     "efforts": OPENAI_CHAT_EFFORTS if reasoning else [], "default_effort": "medium" if reasoning else None,
                     "description": m.get("description") or None,
                     "context_window": m.get("max_context_length") or m.get("context_length")})
-    out.sort(key=lambda m: m["id"])
+    if not any(m.get("model_spec") for m in data.get("data", [])):
+        out.sort(key=lambda m: m["id"])  # Venice's own order is its ranking; keep it
     return out
+
+
+def _venice_price(pricing) -> dict | None:
+    """USD per million tokens, as Venice lists it: input, cache_input,
+    cache_write (absent when Venice names none) and output."""
+    if not isinstance(pricing, dict):
+        return None
+    out = {}
+    for k in ("input", "cache_input", "cache_write", "output"):
+        usd = (pricing.get(k) or {}).get("usd") if isinstance(pricing.get(k), dict) else None
+        if isinstance(usd, (int, float)):
+            out[k] = usd
+    return out if "input" in out and "output" in out else None
+
+
+def cost_record(entry_model: dict | None, usage: dict, billed: dict | None, balance: str | None) -> dict | None:
+    """What one request cost: as billed by the provider, as its token counts
+    predict at list prices, and as it would have cost with no cache.
+
+    Billed is Venice's own ``cost`` (USD plus DIEM, which Venice prices 1:1).
+    The list and no-cache figures need the model's prices; with them, a
+    billed figure far from the list one means the cache was not billed the way
+    the token counts say."""
+    out = {}
+    if isinstance(billed, dict) and any(isinstance(billed.get(k), (int, float)) for k in ("usd", "diem")):
+        out["billed_usd"] = round(sum(billed.get(k) or 0 for k in ("usd", "diem")), 8)
+        if billed.get("diem"):
+            out["billed_diem"] = billed["diem"]
+    price = (entry_model or {}).get("price")
+    if price:
+        fresh = usage.get("input_tokens", 0)
+        read = usage.get("cache_read_input_tokens", 0)
+        written = usage.get("cache_creation_input_tokens", 0)
+        output = usage.get("output_tokens", 0)
+        p_in, p_out = price["input"], price["output"]
+        p_read = price.get("cache_input", p_in)
+        p_write = price.get("cache_write", p_in)
+        out["list_usd"] = round((fresh * p_in + read * p_read + written * p_write + output * p_out) / 1e6, 8)
+        out["no_cache_usd"] = round(((fresh + read + written) * p_in + output * p_out) / 1e6, 8)
+    if balance:
+        try:
+            out["balance_usd"] = float(balance)
+        except ValueError:
+            pass
+    return out or None
+
+
+def _venice_max_images(caps: dict) -> int | None:
+    """Images per request as Venice lists it: 0 without vision, 1 without
+    multi-image support, else maxImages (None when it gives no number)."""
+    if not caps.get("supportsVision"):
+        return 0
+    if not caps.get("supportsMultipleImages"):
+        return 1
+    n = caps.get("maxImages")
+    return n if isinstance(n, int) and n >= 0 else None
 
 
 _SMALL = re.compile(r"\b(flash|mini|nano|small|lite|luna|haiku|fast|affordable|efficient)\b", re.I)

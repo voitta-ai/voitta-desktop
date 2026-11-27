@@ -225,3 +225,47 @@ async def test_iter_sse_reassembles_lines_across_chunks():
                    b"\n: comment\ndata: \xc3", b"\xa9\n\ndata: tail")               # UTF-8 split, no final newline
     got = [ev async for ev in iter_sse(resp)]
     assert got == [("a", "1"), (None, json.dumps({"v": big})), (None, "é"), (None, "tail")]
+
+
+# ---- prompt caching on Chat Completions ------------------------------------
+
+import pytest as _pytest  # noqa: E402
+
+from llmgw.translate_chat import ChatStreamTranslator as _Chat, cache_key as _cache_key, to_chat_request as _to_chat  # noqa: E402
+
+_USER_ID = json.dumps({"device_id": "dev-secret", "account_uuid": "acct-secret", "session_id": "sess-123"})
+
+
+def _cc_body(**extra):
+    return {"model": "claude-sonnet-4-5", "max_tokens": 100, "metadata": {"user_id": _USER_ID},
+            "system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral", "ttl": "1h"}}]}], **extra}
+
+
+@_pytest.mark.parametrize("provider, sends_key", [
+    ("venice", True), ("openai_api", True), ("mistral", True), ("custom_openai", False)])
+def test_prompt_cache_key_per_provider(provider, sends_key):
+    req = _to_chat(_cc_body(), {"provider": provider, "options": {}, "label": "x"}, "m")
+    assert ("prompt_cache_key" in req) == sends_key
+    if sends_key:
+        key = req["prompt_cache_key"]
+        assert key == _cache_key(_cc_body()) and key.startswith("cc-") and len(key) == 35
+        assert "secret" not in key and "sess-123" not in key       # hashed: no ids leave the machine
+    assert "cache_control" not in json.dumps(req)                  # markers still dropped
+
+
+def test_prompt_cache_key_follows_the_window():
+    other = _cc_body(metadata={"user_id": json.dumps({"session_id": "sess-456"})})
+    assert _cache_key(_cc_body()) != _cache_key(other)
+    assert _cache_key({"messages": []}) is None
+
+
+def test_cache_reads_and_writes_reach_claude_code():
+    t = _Chat("claude-sonnet-4-5")
+    t.feed({"choices": [], "usage": {"prompt_tokens": 5500, "completion_tokens": 20, "prompt_tokens_details": {
+        "cached_tokens": 5000, "cache_creation_input_tokens": 400}}})
+    assert t.usage == {"input_tokens": 100, "output_tokens": 20,
+                       "cache_read_input_tokens": 5000, "cache_creation_input_tokens": 400}
+    t.feed({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 5}})
+    assert t.usage == {"input_tokens": 50, "output_tokens": 5}

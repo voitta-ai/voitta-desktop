@@ -71,6 +71,13 @@
   .acts button { white-space: nowrap; }
   .row-result { margin-top: 6px; font-size: 12px; max-width: 160px; overflow-wrap: anywhere; }
   .row-result.ok { color: var(--ok); } .row-result.bad { color: var(--bad); }
+  .keyrow { display:flex; gap:4px; align-items:center; margin-top:4px; }
+  .img-notes { font-size:11.5px; color:var(--muted); margin:2px 0 0 78px; display:flex; flex-direction:column; gap:1px; }
+  .img-notes button.link { border:none; background:none; padding:0 2px; color:var(--accent); font-size:11.5px; }
+  td.acts-cell { position:sticky; right:0; background:var(--card); box-shadow:-8px 0 8px -8px rgba(0,0,0,.25); }
+  tr.active td.acts-cell { background:color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  input.keyview { width:220px; font-size:12px; padding:3px 6px; }
+  tr.svc-removed td { color:var(--muted); }
 </style>
 </head>
 <body>
@@ -86,6 +93,23 @@
       <tbody id="accounts"></tbody>
     </table></div>
     <div id="empty" class="muted hidden" style="padding:8px 0">No accounts yet. Add one below.</div>
+  </div>
+
+  <div class="card">
+    <h2>Services<button type="button" class="help" data-help="services" aria-label="Help: services">?</button></h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Service</th><th>API type</th><th>Base URL</th><th>Accounts</th><th></th></tr></thead>
+      <tbody id="services"></tbody>
+    </table></div>
+    <div id="removedServices" class="note"></div>
+    <form id="svcForm" style="margin-top:12px">
+      <div class="grid">
+        <label>Name<input id="sLabel" placeholder="e.g. Groq" required></label>
+        <label>API type<select id="sKind"></select></label>
+        <label style="grid-column:span 2">Base URL<input id="sBase" class="mono" placeholder="https://api.example.com/v1" required></label>
+      </div>
+      <div class="row" style="margin-top:10px"><button type="submit">Add service</button></div>
+    </form>
   </div>
 
   <div class="card">
@@ -118,8 +142,8 @@
     <hr style="border:none;border-top:1px solid var(--line);margin:16px 0">
     <form id="keyForm">
       <div class="grid">
-        <label>Provider<select id="kProvider"></select></label>
-        <label>API key<input id="kKey" type="password" autocomplete="off" required></label>
+        <label>Service<select id="kProvider"></select></label>
+        <label>API key<input id="kKey" class="mono" type="text" autocomplete="off" spellcheck="false" required></label>
         <label>Label (optional)<input id="kLabel"></label>
         <label>Base URL<input id="kBase" required></label>
       </div>
@@ -139,7 +163,7 @@
   <div class="card">
     <h2>Recent requests<button type="button" class="help" data-help="requests" aria-label="Help: recent requests">?</button></h2>
     <div class="scroll"><table>
-      <thead><tr><th>Time</th><th>Account</th><th>Model</th><th>Answered by</th><th>Status</th><th>ms</th><th>Tokens in / out</th><th>Error</th></tr></thead>
+      <thead><tr><th>Time</th><th>Account</th><th>Model</th><th>Answered by</th><th>Status</th><th>ms</th><th>Tokens in / out</th><th>Cost</th><th>Error</th></tr></thead>
       <tbody id="requests"></tbody>
     </table></div>
   </div>
@@ -213,12 +237,51 @@ function statusCell(a) {
     const when = mins > 0 ? `next renewal in ${mins >= 90 ? Math.round(mins / 60) + " h" : mins + " min"}` : "renewing on next request";
     return `<span class="pill ok">signed in</span> <span class="muted" title="${when}">auto-renews</span>`;
   }
-  return `<span class="pill ok">ok</span> <span class="muted mono" style="white-space:nowrap">${esc(a.key_hint || "")}</span>`;
+  if (a.api_key == null) return `<span class="pill ok">ok</span>`;
+  return `<span class="pill ok">ok</span>
+    <div class="keyrow"><input class="mono keyview" readonly value="${esc(a.api_key)}" title="API key">
+    <button class="small" data-copykey="${esc(a.id)}">Copy</button></div>`;
 }
 
 const CUSTOM = "__custom__";
 
+// Background can come from any account: "<account id>|<model>", "" model = as Claude Code asks.
+const AS_ASKED = "Haiku, as Claude Code asks";
+
+function viaLabel(id) {
+  if (id === "as-is") return "Claude Code's own login";
+  const v = state.accounts.find((x) => x.id === id);
+  return v ? `${v.label} · ${providerName(v)}` : id;
+}
+
+function backgroundSelect(a) {
+  const via = a.models.small_via || a.id, current = a.models.small || "";
+  const pick = (id, model) => `${id}|${model}`;
+  const sel = pick(via, current);
+  const option = (id, model, label) =>
+    `<option value="${esc(pick(id, model))}" ${pick(id, model) === sel ? "selected" : ""}>${esc(label)}</option>`;
+  const catalog = (x) => (x.catalog?.models || []).map((m) => option(x.id, m.id, m.name === m.id ? m.id : `${m.name} (${m.id})`));
+  const groups = [];
+  const own = catalog(a);
+  groups.push(`<optgroup label="${esc(`${a.label} (this account)`)}">${own.join("") || option(a.id, current, current || "Pick a model")}</optgroup>`);
+  groups.push(`<optgroup label="Claude Code's own login">${option("as-is", "", AS_ASKED)}</optgroup>`);
+  for (const x of state.accounts) {
+    if (x.id === a.id || x.status === "needs_login") continue;
+    const opts = x.models === null ? [option(x.id, "", AS_ASKED), ...catalog(x)] : catalog(x);
+    if (opts.length) groups.push(`<optgroup label="${esc(`${x.label} · ${providerName(x)}`)}">${opts.join("")}</optgroup>`);
+  }
+  const all = groups.join("");
+  let head = "";
+  if (!current && via === a.id) head = `<option value="" selected disabled>Pick a model</option>`;
+  else if (!all.includes(`value="${esc(sel)}"`)) {
+    const gone = via !== a.id && via !== "as-is" && !state.accounts.some((x) => x.id === via);
+    head = `<option value="${esc(sel)}" selected>⚠ ${esc(current || AS_ASKED)}: ${gone ? "its account was removed" : `not offered by ${esc(viaLabel(via))}`}</option>`;
+  }
+  return `<select class="model mono" data-id="${esc(a.id)}" data-tier="small">${head}${all}<option value="${CUSTOM}">Other model id…</option></select>`;
+}
+
 function modelSelect(a, tier) {
+  if (tier === "small" && (a.catalog?.models || []).length) return backgroundSelect(a);
   const current = a.models[tier] || "";
   const list = a.catalog?.models || [];
   if (!list.length) {
@@ -248,6 +311,37 @@ function effortSelect(a) {
   return `<select class="model effort" data-id="${esc(a.id)}">${opts.join("")}</select>`;
 }
 
+const IMG_CHOICES = [1, 2, 3, 4, 5, 8, 10, 20];
+const IMG_SOURCE = { learned: "learned", listed: "from the model list", set: "your setting", none: "" };
+
+function imagesSelect(a) {
+  const cur = a.images?.setting ?? "auto";
+  const opt = (v, text) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${text}</option>`;
+  const opts = [opt("auto", "Auto"), ...IMG_CHOICES.map((n) => opt(n, `At most ${n}`)), opt(0, "None (text only)")];
+  if (cur !== "auto" && cur !== 0 && !IMG_CHOICES.includes(cur)) opts.push(opt(cur, `At most ${cur}`));
+  return `<select class="model images" data-id="${esc(a.id)}">${opts.join("")}</select>`;
+}
+
+function imagesNotes(a) {
+  const lines = (a.images?.models || []).map((m) => {
+    const who = m.tier === "big" ? "Main" : m.tier === "small" ? "Background" : `<code>${esc(m.model)}</code>`;
+    let what;
+    if (m.limit == null) what = "no limit";
+    else if (m.limit === 0) what = m.source === "listed" ? "0 · no vision" : `0 · ${IMG_SOURCE[m.source]}`;
+    else what = `${m.limit} · ${IMG_SOURCE[m.source]}`;
+    let extra = "";
+    if (m.learned) {
+      const day = new Date(m.learned.at * 1000).toLocaleDateString();
+      const asked = a.images.setting !== "auto" && a.images.setting > m.learned.limit ? `you set ${a.images.setting}, ` : "";
+      extra = ` <span title="${esc(providerName(a))} refused more than ${m.learned.limit} images for ${esc(m.model)} on ${day}">(${asked}refused more on ${day})</span>`
+            + ` <button type="button" class="link" data-forget-img="${esc(m.model)}" data-id="${esc(a.id)}">reset</button>`;
+    }
+    return `<span>${who}: ${what}${extra}</span>`;
+  });
+  if (a.models?.small_via) lines.push(`<span>Background: per ${esc(viaLabel(a.models.small_via))}</span>`);
+  return lines.length ? `<div class="img-notes">${lines.join("")}</div>` : "";
+}
+
 function catalogNote(a) {
   if (!a.models) return "";
   const c = a.catalog;
@@ -263,8 +357,10 @@ function renderAccounts() {
            <label class="tier"><span class="tier-label">Main</span>${modelSelect(a, "big")}<button type="button" class="help" data-help="main" data-acct="${esc(a.id)}" aria-label="Help: main model">?</button></label>
            <label class="tier"><span class="tier-label">Background</span>${modelSelect(a, "small")}<button type="button" class="help" data-help="background" data-acct="${esc(a.id)}" aria-label="Help: background model">?</button></label>
            <label class="tier"><span class="tier-label">Effort</span>${effortSelect(a)}<button type="button" class="help" data-help="effortRow" data-acct="${esc(a.id)}" aria-label="Help: effort for this account">?</button></label>
-         </div>${catalogNote(a)}`
-      : `<span class="muted">native, via <code>/model</code></span><button type="button" class="help" data-help="claudeModels" data-acct="${esc(a.id)}" aria-label="Help: Claude models">?</button><div class="muted">effort ${effortSelect(a)}</div>`;
+           <label class="tier"><span class="tier-label">Images</span>${imagesSelect(a)}<button type="button" class="help" data-help="imagesRow" data-acct="${esc(a.id)}" aria-label="Help: images for this account">?</button></label>
+         </div>${imagesNotes(a)}${catalogNote(a)}`
+      : `<span class="muted">native, via <code>/model</code></span><button type="button" class="help" data-help="claudeModels" data-acct="${esc(a.id)}" aria-label="Help: Claude models">?</button><div class="muted">effort ${effortSelect(a)}</div>
+         <label class="tier" style="margin-top:6px"><span class="tier-label">Images</span>${imagesSelect(a)}<button type="button" class="help" data-help="imagesRow" data-acct="${esc(a.id)}" aria-label="Help: images for this account">?</button></label>${imagesNotes(a)}`;
     // the plan is already part of ChatGPT labels ("me@x.com · prolite"); don't repeat it
     const sub = [a.info?.invited_as, a.info?.plan || a.info?.organization]
       .filter((x) => x && !a.label.includes(x)).join(" · ");
@@ -275,13 +371,13 @@ function renderAccounts() {
       <td class="acct"><b title="${esc(a.label)}">${esc(a.label)}</b>${extra}</td>
       <td>${statusCell(a)}</td>
       <td>${models}</td>
-      <td><div class="acts">${rowActions(a)}</div>${rowResult(a.id)}</td></tr>`;
+      <td class="acts-cell"><div class="acts">${rowActions(a)}</div>${rowResult(a.id)}</td></tr>`;
   });
   const asIs = `<tr class="${state.active === "as-is" ? "active" : ""}">
       <td><input type="radio" name="active" data-act="as-is" ${state.active === "as-is" ? "checked" : ""}></td>
       <td class="acct"><b>As is</b><div class="muted">Claude Code's own login, no change</div></td>
       <td><span class="muted">as signed in</span></td>
-      <td><span class="muted">native, via <code>/model</code> and <code>/effort</code></span></td><td></td></tr>`;
+      <td><span class="muted">native, via <code>/model</code> and <code>/effort</code></span></td><td class="acts-cell"></td></tr>`;
   $("accounts").innerHTML = asIs + rows.join("");
   $("empty").classList.toggle("hidden", state.accounts.length > 0);
 }
@@ -300,15 +396,45 @@ function renderWindows() {
   $("noWindows").classList.toggle("hidden", ws.length > 0);
 }
 
+function tokensCell(u) {
+  const read = u.cache_read_input_tokens || 0, written = u.cache_creation_input_tokens || 0;
+  const all = (u.input_tokens || 0) + read + written;
+  const share = all && (read || written)
+    ? ` <span class="muted" title="${read} read from cache, ${written} written to cache, ${u.input_tokens || 0} uncached">· ${Math.round(read / all * 100)}% cached</span>`
+    : "";
+  return `${all} / ${u.output_tokens || 0}${share}`;
+}
+
+const usd = (v) => v == null ? "" : v < 0.01 ? `$${v.toFixed(5)}` : `$${v.toFixed(4)}`;
+
+function costCell(c) {
+  if (!c) return "";
+  const shown = c.billed_usd ?? c.list_usd;
+  const lines = [];
+  if (c.billed_usd != null) lines.push(`billed ${usd(c.billed_usd)}${c.billed_diem ? ` (incl. ${c.billed_diem} DIEM)` : ""}`);
+  if (c.list_usd != null) lines.push(`at list prices for these token counts ${usd(c.list_usd)}`);
+  if (c.no_cache_usd != null) lines.push(`without the cache ${usd(c.no_cache_usd)}`);
+  // Venice sends the balance as it stood before this request was charged.
+  if (c.balance_usd != null) lines.push(`balance before this request ${usd(c.balance_usd)}`);
+  // Billed far from what the token counts predict: the cache wasn't billed as reported.
+  const off = c.billed_usd != null && c.list_usd != null
+    && Math.abs(c.billed_usd - c.list_usd) > Math.max(0.00001, 0.03 * c.list_usd);
+  if (off) lines.push("⚠ billed differs from the list price for these tokens");
+  const saved = c.no_cache_usd && shown != null ? Math.round((1 - shown / c.no_cache_usd) * 100) : null;
+  const est = c.billed_usd == null ? ` <span class="muted">est.</span>` : "";
+  return `<span class="${off ? "warn" : ""}" title="${esc(lines.join("\n"))}">${usd(shown)}${est}${off ? " ⚠" : ""}</span>`
+    + (saved > 0 ? ` <span class="muted">· cache saved ${saved}%</span>` : "");
+}
+
 function renderRequests() {
   $("requests").innerHTML = state.requests.map((r) => {
     const t = new Date(r.ts * 1000).toLocaleTimeString();
     const model = r.upstream_model && r.upstream_model !== r.model ? `${esc(r.model)} → ${esc(r.upstream_model)}` : esc(r.model || r.path);
     const cls = r.status == null ? "muted" : r.status < 300 ? "ok" : r.status < 500 ? "warn" : "bad";
-    const u = r.usage ? `${(r.usage.input_tokens || 0) + (r.usage.cache_read_input_tokens || 0)} / ${r.usage.output_tokens || 0}` : "";
-    return `<tr><td class="mono">${t}</td><td>${esc(r.account || "")}${r.session ? ` <span class="muted mono" title="${r.route === "window" ? "picked with /llm in window" : "default, window"} ${esc(r.session)}">${r.route === "window" ? "/llm" : "dflt"}·${esc(r.session)}</span>` : ""}</td><td class="mono">${model}</td>
+    const u = r.usage ? tokensCell(r.usage) : "";
+    return `<tr><td class="mono">${t}</td><td>${esc(r.account || "")}${r.via ? ` <span class="muted">→ ${esc(r.via)}</span>` : ""}${r.session ? ` <span class="muted mono" title="${r.route === "window" ? "picked with /llm in window" : "default, window"} ${esc(r.session)}">${r.route === "window" ? "/llm" : "dflt"}·${esc(r.session)}</span>` : ""}</td><td class="mono">${model}</td>
       <td class="mono" title="${esc(r.upstream ? `response id ${r.upstream.id || "?"}${r.upstream.trace ? `\ntrace ${r.upstream.trace}` : ""}` : "")}">${r.upstream ? `${esc(r.upstream.model || "?")} <span class="muted">@ ${esc(r.upstream.host)}</span>` : ""}</td>
-      <td class="${cls}">${r.status ?? "…"}</td><td class="mono">${r.ms ?? ""}</td><td class="mono">${u}</td>
+      <td class="${cls}">${r.status ?? "…"}</td><td class="mono">${r.ms ?? ""}</td><td class="mono">${u}</td><td class="mono">${costCell(r.cost)}</td>
       <td class="muted" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.error || (r.notes || []).join("\n"))}">${r.error ? esc(r.error) : (r.notes || []).length ? `<span class="muted">ⓘ ${esc(r.notes.join("; "))}</span>` : ""}</td></tr>`;
   }).join("");
 }
@@ -331,7 +457,7 @@ const HELP = {
   status: `<h3>Status</h3>
     <ul>
       <li><b>signed in · auto-renews</b>: subscription login. Access tokens last a few hours and are renewed in the background; you stay signed in until the provider ends the session.</li>
-      <li><b>ok …1234</b>: API-key account (last 4 characters of the key).</li>
+      <li><b>ok</b> and the key: API-key account. The key is shown in full; <b>Copy</b> puts it on the clipboard.</li>
       <li><b>quota used up</b>: the provider returned a usage-limit error; hover it for the reset time. Clears on the next successful request.</li>
       <li><b>log in again</b>: the provider rejected the refresh token (logged out, password change, revoked). Log in again; the same row is updated.</li>
       <li><b>refresh error</b>: renewing failed for another reason (often network). Requests fail until it works again.</li>
@@ -346,6 +472,15 @@ const HELP = {
     <p>How long the model thinks before answering. <b>Follow Claude Code</b> uses its <code>/effort</code> setting; a fixed level overrides it for that account.</p>
     <p>A level the Main model doesn't support fails with an error listing the supported ones; nothing is rounded.</p>
     <p class="muted">Each row's <b>?</b> shows the levels its current Main model supports.</p>`,
+  imagesRow: (a) => `<h3>Images · ${esc(a.label)}</h3>
+    <p>How many images one request to this account may carry. Claude Code resends the whole conversation every turn,
+    so a model that takes 4 images refuses every request once the window holds a 5th.</p>
+    <p>Voitta keeps the <b>newest</b> images in the request. Older ones are replaced by a short note with a reference;
+    the model can fetch any of them back with <code>get_vt_object</code> (it then counts as the newest).</p>
+    <p><b>Auto</b> uses the provider's model list where it gives a number (Venice does), and otherwise no limit.
+    When a provider refuses with a limit, Voitta learns it for that model, trims, and sends the request again;
+    Claude Code sees no error. A learned limit always wins over a higher number set here; <i>reset</i> forgets it.</p>
+    <p><b>None</b> sends no images at all, for models that can't see them.</p>`,
   effortRow: (a) => {
     if (!a.models) return `<h3>Effort · ${esc(a.label)}</h3><p>Set with <code>/effort</code> in Claude Code; Anthropic applies it natively.</p>`;
     const entry = catalogModel(a, a.models.big);
@@ -385,7 +520,8 @@ const HELP = {
     const key = $("kProvider").value, p = state.presets[key];
     const how = { deepseek: "Uses DeepSeek's Anthropic-compatible endpoint, so requests pass through with the fewest changes.",
                   mistral: "Translated to Chat Completions. Mistral's list is filtered to chat models with tool calling.",
-                  openai_api: "Translated to Chat Completions, billed per token to the key's OpenAI project." }[key]
+                  openai_api: "Translated to Chat Completions, billed per token to the key's OpenAI project.",
+                  venice: "Translated to Chat Completions. Venice's own system prompt is turned off, and its list is filtered to models with tool calling. Create a key at venice.ai → Settings → API." }[key]
               || "Use any service that speaks this API shape; set its base URL.";
     return `<h3>${esc(p.label)}</h3>
       <p>${how}</p>
@@ -393,6 +529,13 @@ const HELP = {
       <p>Main and Background are filled from the provider's own model list once the account is added.</p>
       <p class="muted">Rejected with an error outside Anthropic: Claude's web search tool${key === "deepseek" ? "" : ", and PDFs"}. Adding the same key again updates the existing row.</p>`;
   },
+  services: `<h3>Services</h3>
+    <p>The providers you can add API-key accounts for. Built-ins come with Voitta; <b>Add service</b> adds any other provider that speaks the OpenAI or Anthropic API: give it a name, the API type and its base URL.</p>
+    <ul>
+      <li><b>Remove</b> on a built-in hides it (restore it below the table); on one you added, it deletes it.</li>
+      <li>A service that still has accounts can't be removed; remove its accounts first.</li>
+      <li>Claude and ChatGPT subscriptions log in instead of using a key, so they always stay.</li>
+    </ul>`,
   requests: `<h3>Recent requests</h3>
     <p>Every request any Claude Code window sent through Voitta Desktop since it started, newest first: <b>As is</b> ones too.</p>
     <p><b>Model</b> shows <code>what Claude Code asked for → what was sent upstream</code>. That's the place to check which model actually answered.</p>
@@ -424,8 +567,12 @@ function tierHelp(a, tier) {
   const items = picks.map((m) => `<li><code>${esc(m.id)}</code>${m.description ? `: ${esc(m.description)}` : ""}${
       m.id === cur ? ` <span class="ok">✓ current</span>`
                    : ` <button class="small" data-apply="${esc(a.id)}" data-tier="${tier}" data-model="${esc(m.id)}">Use</button>`}</li>`).join("");
+  const via = !isMain && a.models.small_via;
+  const elsewhere = isMain ? "" : `<p>The list also offers every other signed-in account's models, and Haiku through
+      Claude Code's own login. Pick one and Background requests go to that account, with its key or login,
+      its image limits and its prices.${via ? ` <b>Now:</b> ${esc(viaLabel(via))}, ${a.models.small ? `<code>${esc(a.models.small)}</code>` : "the Haiku model Claude Code asks for"}.` : ""}</p>`;
   return `<h3>${isMain ? "Main" : "Background"} · ${esc(providerName(a))}</h3>
-    <p>${role}</p>${missing}
+    <p>${role}</p>${via ? "" : missing}${elsewhere}
     ${items ? `<ul class="picks">${items}</ul>` : `<p class="muted">Model list not loaded; press ↻ Models.</p>`}`;
 }
 
@@ -483,6 +630,7 @@ $("helpPop").addEventListener("click", async (e) => {
   if (!b) return;
   const a = state.accounts.find((x) => x.id === b.dataset.apply);
   const models = { ...a.models, [b.dataset.tier]: b.dataset.model };
+  if (b.dataset.tier === "small") delete models.small_via;  // the suggestions are this account's own models
   try {
     await api("PATCH", `/_voitta/llm/api/accounts/${encodeURIComponent(a.id)}`, { models });
     banner(`${a.label}: ${b.dataset.tier === "big" ? "Main" : "Background"} set to ${b.dataset.model}`, "ok");
@@ -494,12 +642,7 @@ window.addEventListener("scroll", () => { if (helpAnchor) hideHelp(); }, true);
 
 async function load() {
   state = await api("GET", "/_voitta/llm/api/state");
-  if (!$("kProvider").options.length) {
-    for (const [k, p] of Object.entries(state.presets)) {
-      if (p.auth === "api_key") $("kProvider").add(new Option(p.label, k));
-    }
-    fillPreset();
-  }
+  renderServices();
   if (!editing && !helpAnchor) renderAccounts();
   renderInvites();
   renderDeviceInvites();
@@ -509,8 +652,69 @@ async function load() {
 
 function fillPreset() {
   const p = state.presets[$("kProvider").value];
-  $("kBase").value = p.base_url;
+  $("kBase").value = p ? p.base_url : "";
 }
+
+let servicesJson = "";
+function renderServices() {
+  const json = JSON.stringify([state.services, state.service_kinds]);
+  if (json === servicesJson) return;
+  servicesJson = json;
+  const kindName = (k) => state.service_kinds[k] || { anthropic_oauth: "Claude login", openai_codex: "ChatGPT login" }[k] || k;
+  const shown = state.services.filter((s) => !s.hidden);
+  $("services").innerHTML = shown.map((s) => {
+    const name = s.label.split(" (")[0];
+    let action;
+    if (s.auth !== "api_key") action = `<span class="muted">built-in login</span>`;
+    else if (s.accounts) action = `<button class="small" disabled title="Remove its ${s.accounts} account${s.accounts > 1 ? "s" : ""} first">Remove</button>`;
+    else action = `<button class="small" data-svcdel="${esc(s.id)}" data-name="${esc(name)}" data-builtin="${s.builtin ? 1 : ""}">Remove</button>`;
+    return `<tr><td><b>${esc(name)}</b>${s.builtin ? "" : ` <span class="pill muted">yours</span>`}</td>
+      <td>${esc(kindName(s.kind))}</td>
+      <td class="mono">${s.base_url ? esc(s.base_url) : `<span class="muted">set per account</span>`}</td>
+      <td class="mono">${s.accounts}</td><td>${action}</td></tr>`;
+  }).join("");
+  const removed = state.services.filter((s) => s.hidden);
+  $("removedServices").innerHTML = removed.length
+    ? "Removed: " + removed.map((s) => `${esc(s.label.split(" (")[0])} <button class="small" data-svcrestore="${esc(s.id)}">↺ Restore</button>`).join(" ")
+    : "";
+
+  if (!$("sKind").options.length) {
+    for (const [k, label] of Object.entries(state.service_kinds)) $("sKind").add(new Option(label, k));
+  }
+  // The account form offers the services above that take an API key.
+  const sel = $("kProvider"), prev = sel.value;
+  sel.innerHTML = "";
+  for (const s of shown) if (s.auth === "api_key") sel.add(new Option(s.label, s.id));
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  if (sel.value !== prev) fillPreset();
+}
+
+$("svcForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("POST", "/_voitta/llm/api/services", {
+      label: $("sLabel").value, kind: $("sKind").value, base_url: $("sBase").value });
+    banner(`Added service ${$("sLabel").value}; you can now add an account for it below.`, "ok");
+    $("sLabel").value = ""; $("sBase").value = "";
+    await load();
+    $("kProvider").value = r.id; fillPreset();
+  } catch (err) { banner(err.message, "bad"); }
+});
+
+document.addEventListener("click", async (e) => {
+  const del = e.target.closest?.("[data-svcdel]"), restore = e.target.closest?.("[data-svcrestore]");
+  if (!del && !restore) return;
+  try {
+    if (del) {
+      const how = del.dataset.builtin ? "It can be restored later." : "This can't be undone.";
+      if (!confirm(`Remove the service ${del.dataset.name}? ${how}`)) return;
+      await api("DELETE", `/_voitta/llm/api/services/${encodeURIComponent(del.dataset.svcdel)}`);
+    } else {
+      await api("POST", `/_voitta/llm/api/services/${encodeURIComponent(restore.dataset.svcrestore)}/restore`);
+    }
+  } catch (err) { banner(err.message, "bad"); }
+  load();
+});
 
 $("kProvider").addEventListener("change", fillPreset);
 
@@ -644,6 +848,18 @@ $("manualSubmit").addEventListener("click", async () => {
 
 $("accounts").addEventListener("click", async (e) => {
   const t = e.target;
+  if (t.dataset.copykey) {
+    copy(state.accounts.find((x) => x.id === t.dataset.copykey)?.api_key || "", "API key");
+    return;
+  }
+  if (t.dataset.forgetImg) {
+    try {
+      await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.id)}/image-limits/forget`, { model: t.dataset.forgetImg });
+      banner(`Forgot the learned image limit for ${t.dataset.forgetImg}`, "ok");
+    } catch (err) { banner(err.message, "bad"); }
+    load();
+    return;
+  }
   try {
     if (t.dataset.act) {
       await api("POST", `/_voitta/llm/api/accounts/${encodeURIComponent(t.dataset.act)}/activate`);
@@ -698,18 +914,27 @@ async function startRelogin(a) {
   }
 }
 
-$("accounts").addEventListener("focusin", (e) => { if (e.target.classList.contains("model")) editing = true; });
+$("accounts").addEventListener("focusin", (e) => {
+  if (e.target.classList.contains("model") || e.target.classList.contains("keyview")) editing = true;
+});
 
 async function saveModel(el) {
   const id = el.dataset.id;
   const a = state.accounts.find((x) => x.id === id);
-  let value = el.value.trim();
+  let value = el.value.trim(), via = "";
   if (value === CUSTOM) {
     value = (prompt("Model id as the provider names it:", a.models[el.dataset.tier]) || "").trim();
     if (!value) { editing = false; renderAccounts(); return; }
+  } else if (el.dataset.tier === "small" && value.includes("|")) {
+    [via, value] = [value.slice(0, value.indexOf("|")), value.slice(value.indexOf("|") + 1)];
+    if (via === id) via = "";
   }
-  const models = { ...a.models, [el.dataset.tier]: value };
-  if (models.big === a.models.big && models.small === a.models.small) return;
+  const models = { big: a.models.big || "", small: a.models.small || "" };
+  models[el.dataset.tier] = value;
+  if (el.dataset.tier === "small") { if (via) models.small_via = via; }
+  else if (a.models.small_via) models.small_via = a.models.small_via;
+  if (models.big === a.models.big && models.small === a.models.small
+      && (models.small_via || "") === (a.models.small_via || "")) return;
   await api("PATCH", `/_voitta/llm/api/accounts/${encodeURIComponent(id)}`, { models });
 }
 
@@ -717,7 +942,10 @@ $("accounts").addEventListener("change", async (e) => {
   const el = e.target;
   if (el.tagName !== "SELECT") return;
   try {
-    if (el.classList.contains("effort")) {
+    if (el.classList.contains("images")) {
+      const v = el.value === "auto" ? "auto" : parseInt(el.value, 10);
+      await api("PATCH", `/_voitta/llm/api/accounts/${encodeURIComponent(el.dataset.id)}`, { options: { max_images: v } });
+    } else if (el.classList.contains("effort")) {
       await api("PATCH", `/_voitta/llm/api/accounts/${encodeURIComponent(el.dataset.id)}`, { options: { reasoning_effort: el.value } });
     } else {
       await saveModel(el);
@@ -727,7 +955,7 @@ $("accounts").addEventListener("change", async (e) => {
 });
 
 $("accounts").addEventListener("focusout", async (e) => {
-  if (e.target.tagName === "SELECT") { editing = false; return; }
+  if (e.target.tagName === "SELECT" || e.target.classList.contains("keyview")) { editing = false; return; }
   if (!e.target.classList.contains("model")) return;
   editing = false;
   try { await saveModel(e.target); load(); } catch (err) { banner(err.message, "bad"); }

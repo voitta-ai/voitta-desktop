@@ -11,6 +11,15 @@ from .common import Unsupported, AnthropicStream, client_tools, image_url, syste
 _ALNUM = string.ascii_letters + string.digits
 
 
+def cache_key(body: dict) -> str | None:
+    """A prompt cache key for this Claude Code window: a hash of its session id,
+    so no account or device id from metadata.user_id leaves the machine."""
+    from .translate_responses import _session_id
+    if not (session := _session_id(body)):
+        return None
+    return "cc-" + hashlib.sha256(session.encode()).hexdigest()[:32]
+
+
 def _alnum9(tool_id: str) -> str:
     """Mistral only accepts tool call ids of exactly 9 alphanumerics. Ids it
     issued already qualify; others (e.g. toolu_... from an earlier Claude
@@ -71,6 +80,8 @@ def to_chat_request(body: dict, account: dict, model: str) -> dict:
     req[providers.option(account, "max_tokens_field", "max_tokens")] = body.get("max_tokens", 8192)
     if providers.option(account, "stream_usage_option", True):
         req["stream_options"] = {"include_usage": True}
+    if providers.option(account, "prompt_cache_key") and (key := cache_key(body)):
+        req["prompt_cache_key"] = key
     for src, dst in (("temperature", "temperature"), ("top_p", "top_p"), ("stop_sequences", "stop")):
         if body.get(src) is not None:
             req[dst] = body[src]
@@ -93,6 +104,8 @@ def to_chat_request(body: dict, account: dict, model: str) -> dict:
             req["tool_choice"] = "auto"
         if choice.get("disable_parallel_tool_use"):
             req["parallel_tool_calls"] = False
+    # Provider-specific request fields (Venice's venice_parameters).
+    req.update(providers.option(account, "extra_body") or {})
     return req
 
 
@@ -107,6 +120,7 @@ class ChatStreamTranslator:
         self.out = AnthropicStream(model)
         self.stop_reason = "end_turn"
         self.usage = {"input_tokens": 0, "output_tokens": 0}
+        self.cost = None  # Venice: {"usd", "diem"} on the final usage chunk
         self._tool_keys: dict[int, str] = {}
 
     def start(self) -> list[dict]:
@@ -114,12 +128,18 @@ class ChatStreamTranslator:
 
     def feed(self, chunk: dict) -> list[dict]:
         events = []
+        if isinstance(chunk.get("cost"), dict):
+            self.cost = chunk["cost"]
         if usage := chunk.get("usage"):
-            cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-            self.usage = {"input_tokens": usage.get("prompt_tokens", 0) - cached,
+            details = usage.get("prompt_tokens_details") or {}
+            cached = details.get("cached_tokens") or 0
+            written = details.get("cache_creation_input_tokens") or details.get("cache_write_tokens") or 0
+            self.usage = {"input_tokens": max(usage.get("prompt_tokens", 0) - cached - written, 0),
                           "output_tokens": usage.get("completion_tokens", 0)}
             if cached:
                 self.usage["cache_read_input_tokens"] = cached
+            if written:
+                self.usage["cache_creation_input_tokens"] = written
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
             content = delta.get("content")

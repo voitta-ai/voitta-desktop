@@ -15,6 +15,15 @@ SUBAGENT_INPUT = {"description": "Run the marker", "subagent_type": "general-pur
                   "prompt": "Run the marker command and report its output."}
 
 
+def _count_images(node) -> int:
+    """Images anywhere in a request: Anthropic image blocks and Chat image_url parts."""
+    if isinstance(node, dict):
+        own = node.get("type") in ("image", "image_url")
+        return own + sum(_count_images(v) for v in node.values())
+    if isinstance(node, list):
+        return sum(_count_images(v) for v in node)
+    return 0
+
 def _sse(event: dict, name: str | None = None) -> bytes:
     head = f"event: {name}\n" if name else ""
     return f"{head}data: {json.dumps(event)}\n\n".encode()
@@ -28,6 +37,12 @@ class FakeUpstream:
         # one carries the whole response on one line, over 512 KiB on long sessions.
         self.completed_padding = 0
         self.codex_client_versions: list[str] = []  # client_version of each /codex/models
+        # Refuse requests holding more images than this, in Venice's words.
+        self.image_limit: int | None = None
+        # Venice-style extras on the final Chat Completions usage chunk and headers.
+        self.chat_usage: dict = {"prompt_tokens": 42, "completion_tokens": 7}
+        self.chat_cost: dict | None = None
+        self.balance_header: str | None = None
 
     def app(self) -> web.Application:
         app = web.Application()
@@ -73,12 +88,23 @@ class FakeUpstream:
 
     # ---- Chat Completions ------------------------------------------------
 
+    def _too_many_images(self, body: dict):
+        if self.image_limit is None or _count_images(body) <= self.image_limit:
+            return None
+        return web.json_response({"error": f"This request has more images than the limit of {self.image_limit}. "
+                                           "Send fewer images and try again."}, status=400)
+
     async def chat(self, request):
         body = await self._record(request)
+        if refused := self._too_many_images(body):
+            return refused
         msgs = body["messages"]
         tool_names = [t["function"]["name"] for t in body.get("tools", [])]
         tool_msgs = [m for m in msgs if m["role"] == "tool"]
-        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        headers = {"Content-Type": "text/event-stream"}
+        if self.balance_header:
+            headers["x-venice-balance-usd"] = self.balance_header
+        resp = web.StreamResponse(headers=headers)
         await resp.prepare(request)
 
         def chunk(delta, finish=None):
@@ -116,7 +142,10 @@ class FakeUpstream:
             for word in text.split(" "):
                 await resp.write(chunk({"content": word + " "}))
             await resp.write(chunk({}, "stop"))
-        await resp.write(_sse({"id": "c1", "choices": [], "usage": {"prompt_tokens": 42, "completion_tokens": 7}}))
+        final = {"id": "c1", "choices": [], "usage": self.chat_usage}
+        if self.chat_cost is not None:
+            final["cost"] = self.chat_cost
+        await resp.write(_sse(final))
         await resp.write(b"data: [DONE]\n\n")
         return resp
 
@@ -167,6 +196,8 @@ class FakeUpstream:
 
     async def anthropic(self, request):
         body = await self._record(request)
+        if refused := self._too_many_images(body):
+            return refused
         if request.headers.get("Authorization") == "Bearer expired":
             return web.json_response({"type": "error", "error": {"type": "authentication_error",
                                                                  "message": "OAuth token has expired"}}, status=401)

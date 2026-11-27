@@ -22,7 +22,7 @@ from pathlib import Path
 import aiohttp
 from multidict import CIMultiDict
 
-from . import config, models, oauth, providers, sse
+from . import config, images, models, oauth, providers, sse
 from .common import OAI_SIGNATURE_PREFIX, Unsupported, estimate_tokens, portable_tools
 from .store import AccountStore, SessionPicks
 from .translate_chat import ChatStreamTranslator, to_chat_request
@@ -50,6 +50,9 @@ _COMPAT_FIELDS = {"model", "messages", "system", "max_tokens", "stop_sequences",
                   "top_p", "top_k", "tools", "tool_choice", "metadata", "thinking"}
 
 _HUNG_UP = "Claude Code closed the connection (interrupted?)"
+
+# Statuses a provider answers "too many images" with.
+_REFUSAL_STATUSES = (400, 413, 422)
 
 
 def _header(headers: dict, name: str) -> str | None:
@@ -170,7 +173,8 @@ class RoutingJournal:
         if not session_id or entry.get("path") != "/v1/messages" or not _SAFE_ID.fullmatch(session_id):
             return
         record = {k: entry.get(k) for k in ("ts", "status", "ms", "route", "account_id", "account", "provider",
-                                           "model", "upstream_model", "upstream", "usage", "error", "notes")
+                                           "via", "via_account_id", "model", "upstream_model", "upstream",
+                                           "usage", "cost", "error", "notes")
                   if entry.get(k) is not None}
         try:
             self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -347,16 +351,52 @@ class Router:
             entry.update(status=403, error=f"cross-origin request from {origin} refused", ms=0)
             return Decision(entry, GatewayError(403, "cross-origin request refused", retry=False).routed(),
                             self._journal_done)
+        try:
+            background = self._background(account, path, body)
+        except GatewayError as e:
+            entry.update(status=e.status, error=e.message, ms=0)
+            return Decision(entry, e.routed(), self._journal_done)
+        if background:
+            target, model = background
+            entry.update(via=target["label"], via_account_id=target["id"])
+            entry.setdefault("notes", []).append(f"Background via {target['label']}")
+            if target["kind"] == "as_is":
+                if m := _MODEL_RE.search(body, 0, 512):
+                    entry["model"] = m.group(1).decode("utf-8", "replace")
+                return Decision(entry, None, self._journal_done)
+            return Decision(entry, await self.answer(target, method, path, headers, body, entry, model=model),
+                            self._journal_done)
         return Decision(entry, await self.answer(account, method, path, headers, body, entry), self._journal_done)
 
+    def _background(self, account: dict, path: str, body: bytes) -> tuple[dict, str | None] | None:
+        """``(account, model)`` for a Background (Haiku) request the window's
+        account sends to another account, else None. model None: the model
+        Claude Code asked for (or that account's own Background mapping)."""
+        via = (account.get("models") or {}).get("small_via")
+        if not via or not path.split("?")[0].startswith("/v1/messages"):
+            return None
+        m = _MODEL_RE.search(body, 0, 512)
+        requested = m.group(1).decode("utf-8", "replace") if m else ""
+        if not (requested.startswith("claude") and "haiku" in requested):
+            return None
+        target = self.store.get(via)
+        if not target:
+            raise GatewayError(409, f"{account['label']}: the account its Background model comes from ({via}) "
+                                    f"no longer exists; pick another in Voitta Desktop (Settings → LLMs, "
+                                    f"{self.ui_url}).", retry=False)
+        if target["status"] == "needs_login":
+            raise GatewayError(403, self._relogin(target), retry=False)
+        return target, (account["models"].get("small") or None)
+
     async def answer(self, account: dict, method: str, path: str, headers: dict, body: bytes,
-                     entry: dict) -> Routed:
+                     entry: dict, *, model: str | None = None) -> Routed:
         """The upstream's answer for ``account``. Errors become Anthropic-shaped
-        error answers; nothing is ever sent to a different account."""
+        error answers; nothing is ever sent to a different account. ``model``:
+        send this model as named, instead of the account's own mapping."""
         started = time.monotonic()
         try:
             if account["kind"] in ("anthropic_oauth", "anthropic_compat"):
-                return await self._passthrough(account, method, path, headers, body, entry)
+                return await self._passthrough(account, method, path, headers, body, entry, model=model)
             bare = path.split("?")[0]
             if not bare.startswith("/v1/messages"):
                 raise GatewayError(404, f"{bare} is not available for this account", retry=False)
@@ -367,7 +407,7 @@ class Router:
                 return Routed.of_bytes(200, {"Content-Type": "application/json"},
                                        json.dumps({"input_tokens": estimate_tokens(data)}).encode())
             portable_tools(data, entry.setdefault("notes", []))
-            return await self._translated(account, data, entry)
+            return await self._translated(account, data, entry, model=model)
         except GatewayError as e:
             entry.update(status=e.status, error=e.message)
             return e.routed()
@@ -380,9 +420,43 @@ class Router:
         finally:
             entry.setdefault("ms", int((time.monotonic() - started) * 1000))
 
+    # ---- image limits ---------------------------------------------------
+
+    def _limit_images(self, account, body: dict, model: str | None, entry: dict, *,
+                      limit: tuple[int, str] | None = None) -> int:
+        """Keep the newest images ``body`` may carry for ``model``, moving the
+        rest to get_vt_object; returns how many were moved."""
+        n, source = limit or images.limit_for(account, model or "")
+        if n is None:
+            return 0
+        moved = images.trim(body, n)
+        if moved:
+            entry.setdefault("notes", []).append(images.note(moved, n, source))
+        return moved
+
+    def _limit_raw(self, account, raw: bytes, model: str | None, entry: dict, *,
+                   limit: tuple[int, str] | None = None) -> bytes:
+        """``_limit_images`` on a raw body, parsed only when it may be over the
+        limit. Returns ``raw`` itself when nothing changed."""
+        n, source = limit or images.limit_for(account, model or "")
+        if n is None or not images.might_exceed(raw, n):
+            return raw
+        body = json.loads(raw)
+        if self._limit_images(account, body, model, entry, limit=(n, source)):
+            return json.dumps(body).encode()
+        return raw
+
+    def _learn_image_limit(self, account, model: str | None, status: int, text: str) -> int | None:
+        """A refusal that names an image limit: remember it for this model."""
+        if status not in _REFUSAL_STATUSES or (n := images.refused_limit(text)) is None:
+            return None
+        self.store.set_image_limit(account["id"], model or "", n)
+        log.info("%s: %s takes at most %d images (learned from a refusal)", account["id"], model, n)
+        return n
+
     # ---- Anthropic-shaped upstreams ------------------------------------
 
-    async def _passthrough(self, account, method, path, headers, raw: bytes, entry) -> Routed:
+    async def _passthrough(self, account, method, path, headers, raw: bytes, entry, *, model=None) -> Routed:
         headers = {k: v for k, v in headers.items() if k.lower() not in _DROP_REQUEST}
         native = account["kind"] == "anthropic_oauth"
         if native:
@@ -394,7 +468,14 @@ class Router:
             headers = {k: v for k, v in headers.items() if k.lower() != "anthropic-beta"}
 
         if raw and method == "POST":
-            if native:
+            if native and model:
+                # Background for another account: ask for the model picked there.
+                body = json.loads(raw)
+                _strip_foreign_thinking(body)
+                entry["model"] = body.get("model")
+                body["model"] = entry["upstream_model"] = model
+                raw = json.dumps(body).encode()
+            elif native:
                 # Only parse when there is something to strip; most requests go through untouched.
                 if OAI_SIGNATURE_PREFIX.encode() in raw or b'"signature":""' in raw:
                     body = json.loads(raw)
@@ -411,30 +492,54 @@ class Router:
                     portable_tools(body, entry.setdefault("notes", []))
                 entry["model"] = body.get("model")
                 if "model" in body:
-                    body["model"] = providers.map_model(account, body["model"])
+                    body["model"] = model or providers.map_model(account, body["model"])
                     entry["upstream_model"] = body["model"]
                 raw = json.dumps(body).encode()
 
+        messages = bool(raw) and method == "POST" and path.startswith("/v1/messages")
+        model = None
+        if messages:
+            model = entry.get("upstream_model") or entry.get("model")
+            if model is None and (m := _MODEL_RE.search(raw, 0, 512)):
+                model = m.group(1).decode("utf-8", "replace")
+            raw = self._limit_raw(account, raw, model, entry)
+
         url = account["base_url"].rstrip("/") + (path if native else path.split("?")[0])
-        for attempt in (0, 1):
-            creds = await self.credentials(account, force_refresh=attempt == 1)
-            if native:
-                headers["Authorization"] = f"Bearer {creds['access_token']}"
-            else:
-                headers["x-api-key"] = creds["api_key"]
-                headers["Authorization"] = f"Bearer {creds['api_key']}"
-            resp = await self.http.request(method, url, data=raw or None, headers=headers)
-            if resp.status == 401 and native and attempt == 0:
-                resp.release()
-                continue
-            break
-        entry["status"] = resp.status
-        entry["upstream"] = receipt = _receipt(resp)
-        if resp.status >= 400:
+
+        async def send() -> aiohttp.ClientResponse:
+            for attempt in (0, 1):
+                creds = await self.credentials(account, force_refresh=attempt == 1)
+                if native:
+                    headers["Authorization"] = f"Bearer {creds['access_token']}"
+                else:
+                    headers["x-api-key"] = creds["api_key"]
+                    headers["Authorization"] = f"Bearer {creds['api_key']}"
+                resp = await self.http.request(method, url, data=raw or None, headers=headers)
+                if resp.status == 401 and native and attempt == 0:
+                    resp.release()
+                    continue
+                return resp
+
+        resp = await send()
+        text = None
+        if messages and resp.status in _REFUSAL_STATUSES:
             try:
                 text = await resp.text()
             finally:
                 resp.release()
+            if (n := self._learn_image_limit(account, model, resp.status, text)) is not None:
+                trimmed = self._limit_raw(account, raw, model, entry, limit=(n, "learned"))
+                if trimmed is not raw:
+                    raw, text = trimmed, None
+                    resp = await send()
+        entry["status"] = resp.status
+        entry["upstream"] = receipt = _receipt(resp)
+        if resp.status >= 400:
+            if text is None:
+                try:
+                    text = await resp.text()
+                finally:
+                    resp.release()
             entry["error"] = text[:500]
             if resp.status == 401:
                 raise GatewayError(403, f"{account['label']} rejected the credentials: {text[:500]}")
@@ -461,11 +566,19 @@ class Router:
 
     # ---- translated upstreams -------------------------------------------
 
-    async def _translated(self, account, body: dict, entry: dict) -> Routed:
-        upstream_model = providers.map_model(account, body["model"])
+    async def _translated(self, account, body: dict, entry: dict, *, model=None) -> Routed:
+        upstream_model = model or providers.map_model(account, body["model"])
         entry["upstream_model"] = upstream_model
-        resp = await self._open_translated(account, body, upstream_model)
+        self._limit_images(account, body, upstream_model, entry)
+        try:
+            resp = await self._open_translated(account, body, upstream_model)
+        except GatewayError as e:
+            n = self._learn_image_limit(account, upstream_model, e.status, e.message)
+            if n is None or not self._limit_images(account, body, upstream_model, entry, limit=(n, "learned")):
+                raise
+            resp = await self._open_translated(account, body, upstream_model)
         entry["upstream"] = _receipt(resp)
+        balance = resp.headers.get("x-venice-balance-usd")
         if account["kind"] == "openai_codex":
             translator = ResponsesStreamTranslator(body["model"])
         else:
@@ -474,7 +587,7 @@ class Router:
         if body.get("stream"):
             entry["status"] = 200
             return Routed(200, {"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
-                          self._stream_out(resp, events, entry, translator))
+                          self._stream_out(resp, events, entry, translator, account, upstream_model, balance))
         try:
             builder = sse.MessageBuilder()
             async for ev in events:
@@ -484,6 +597,7 @@ class Router:
         finally:
             resp.release()
         entry.update(status=200, usage=translator.usage)
+        self._record_cost(entry, account, upstream_model, translator, balance)
         return Routed.of_bytes(200, {"Content-Type": "application/json"}, json.dumps(builder.result()).encode())
 
     async def _open_translated(self, account, body, upstream_model) -> aiohttp.ClientResponse:
@@ -551,7 +665,14 @@ class Router:
         for ev in translator.finish():
             yield ev
 
-    async def _stream_out(self, resp, events, entry, translator):
+    @staticmethod
+    def _record_cost(entry, account, upstream_model, translator, balance):
+        cost = models.cost_record(models.catalog_entry(account, upstream_model), translator.usage,
+                                  getattr(translator, "cost", None), balance)
+        if cost:
+            entry["cost"] = cost
+
+    async def _stream_out(self, resp, events, entry, translator, account=None, upstream_model=None, balance=None):
         try:
             try:
                 async for ev in events:
@@ -565,6 +686,8 @@ class Router:
                 entry["error"] = f"upstream stream broke: {e}"
                 yield sse.encode(sse.error_body(502, entry["error"]))
             entry["usage"] = translator.usage
+            if account is not None:
+                self._record_cost(entry, account, upstream_model, translator, balance)
         except GeneratorExit:
             entry.update(status=499, error=_HUNG_UP)
             raise
