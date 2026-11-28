@@ -245,6 +245,20 @@ function statusCell(a) {
 
 const CUSTOM = "__custom__";
 
+// Model menus: by name, numbers in order; uncensored models (by name) first, in their own group.
+const UNCENSORED_RE = /uncensored|abliterat|heretic/i;
+const byName = (x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" })
+  || x.id.localeCompare(y.id, undefined, { numeric: true });
+const modelText = (m) => m.name === m.id ? m.id : `${m.name} (${m.id})`;
+
+// Uncensored models appear twice: in a short group at the top, and in place in the A–Z list,
+// so a model is always where its name says it should be.
+function modelGroups(list) {
+  const unc = list.filter((m) => UNCENSORED_RE.test(`${m.id} ${m.name}`)).sort(byName);
+  const all = [...list].sort(byName);
+  return unc.length ? [["Uncensored", unc], ["All models, A–Z", all]] : [["", all]];
+}
+
 // Background can come from any account: "<account id>|<model>", "" model = as Claude Code asks.
 const AS_ASKED = "Haiku, as Claude Code asks";
 
@@ -260,15 +274,23 @@ function backgroundSelect(a) {
   const sel = pick(via, current);
   const option = (id, model, label) =>
     `<option value="${esc(pick(id, model))}" ${pick(id, model) === sel ? "selected" : ""}>${esc(label)}</option>`;
-  const catalog = (x) => (x.catalog?.models || []).map((m) => option(x.id, m.id, m.name === m.id ? m.id : `${m.name} (${m.id})`));
-  const groups = [];
-  const own = catalog(a);
-  groups.push(`<optgroup label="${esc(`${a.label} (this account)`)}">${own.join("") || option(a.id, current, current || "Pick a model")}</optgroup>`);
-  groups.push(`<optgroup label="Claude Code's own login">${option("as-is", "", AS_ASKED)}</optgroup>`);
+  // One group per account (and per Uncensored / other split): a menu can't nest groups.
+  const catalogGroups = (x, title, first = []) => {
+    const split = modelGroups(x.catalog?.models || []);
+    return split.map(([label, ms], i) => {
+      const opts = [...(i === 0 ? first : []), ...ms.map((m) => option(x.id, m.id, modelText(m)))];
+      const name = label && split.length > 1 ? `${title} · ${label}` : title;
+      return opts.length ? `<optgroup label="${esc(name)}">${opts.join("")}</optgroup>` : "";
+    });
+  };
+  // Short groups first, so Haiku is at the top of a long list.
+  const groups = [`<optgroup label="Claude Code's own login">${option("as-is", "", AS_ASKED)}</optgroup>`];
+  const own = catalogGroups(a, `${a.label} (this account)`).filter(Boolean);
+  groups.push(...(own.length ? own
+    : [`<optgroup label="${esc(`${a.label} (this account)`)}">${option(a.id, current, current || "Pick a model")}</optgroup>`]));
   for (const x of state.accounts) {
     if (x.id === a.id || x.status === "needs_login") continue;
-    const opts = x.models === null ? [option(x.id, "", AS_ASKED), ...catalog(x)] : catalog(x);
-    if (opts.length) groups.push(`<optgroup label="${esc(`${x.label} · ${providerName(x)}`)}">${opts.join("")}</optgroup>`);
+    groups.push(...catalogGroups(x, `${x.label} · ${providerName(x)}`, x.models === null ? [option(x.id, "", AS_ASKED)] : []));
   }
   const all = groups.join("");
   let head = "";
@@ -288,7 +310,9 @@ function modelSelect(a, tier) {
     // no catalog (yet): free text
     return `<input class="model mono" data-id="${esc(a.id)}" data-tier="${tier}" value="${esc(current)}" placeholder="model id">`;
   }
-  const opts = list.map((m) => `<option value="${esc(m.id)}" ${m.id === current ? "selected" : ""}>${esc(m.name === m.id ? m.id : `${m.name} (${m.id})`)}</option>`);
+  const option = (m) => `<option value="${esc(m.id)}" ${m.id === current ? "selected" : ""}>${esc(modelText(m))}</option>`;
+  const opts = modelGroups(list).map(([label, ms]) =>
+    label ? `<optgroup label="${esc(label)}">${ms.map(option).join("")}</optgroup>` : ms.map(option).join(""));
   if (!current) {
     opts.unshift(`<option value="" selected disabled>Pick a model</option>`);
   } else if (!list.some((m) => m.id === current)) {

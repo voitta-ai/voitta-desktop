@@ -6,8 +6,9 @@
 #
 #   ./scripts/build_app.sh                 # standalone build (~2-4 min)
 #   ./scripts/build_app.sh --clean         # nuke build/ dist/ wheels/ first
-#   ./scripts/build_app.sh --bump          # bump patch version before building
-#   ./scripts/build_app.sh --package       # also produce a .dmg in dist/ (ad-hoc)
+#   ./scripts/build_app.sh --bump          # bump the version's last number first
+#   ./scripts/build_app.sh --package       # also produce a .dmg in dist/ (ad-hoc);
+#                                          # always bumps: every DMG has its own version
 #
 # Code-sign + notarise (one-command frictionless distribution):
 #
@@ -82,23 +83,54 @@ done
 
 # ---------------------------------------------------------------------------
 # Version bump + stamp
+#
+# Every --package build gets its own version: two DMGs never share one.
+# The trailing number goes up (0.2.0b3 → 0.2.0b4, 0.2.1 → 0.2.2), skipping
+# any version already tagged. If the build fails, the old version is put
+# back, so a retry doesn't burn a number. On success the bump is left in
+# pyproject.toml (and _version.py) for the next commit; release.yml
+# publishes that version when it reaches master.
 # ---------------------------------------------------------------------------
-if [ "$BUMP" -eq 1 ]; then
-  CURRENT_VER=$("$VENV/bin/python" - <<'PYEOF'
+read_version() {
+  "$VENV/bin/python" - <<'PYEOF'
 import tomllib
 with open("pyproject.toml", "rb") as f:
     d = tomllib.load(f)
 print(d["tool"]["briefcase"]["version"])
 PYEOF
-)
-  NEW_VER=$("$VENV/bin/python" - "$CURRENT_VER" <<'PYEOF'
-import sys
-parts = sys.argv[1].split(".")
-parts[-1] = str(int(parts[-1]) + 1)
-print(".".join(parts))
+}
+
+next_version() {
+  "$VENV/bin/python" - "$1" <<'PYEOF'
+import re, sys
+m = re.fullmatch(r"(.*?)(\d+)", sys.argv[1])
+if not m:
+    sys.exit(f"[build_app] can't bump {sys.argv[1]!r}: it doesn't end in a number")
+print(f"{m.group(1)}{int(m.group(2)) + 1}")
 PYEOF
-)
+}
+
+[ "$PACKAGE" -eq 1 ] && BUMP=1
+BUMPED_FROM=""
+restore_version() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ -n "$BUMPED_FROM" ]; then
+    sed -i '' "s/^version = \"$(read_version)\"/version = \"$BUMPED_FROM\"/" "$ROOT/pyproject.toml"
+    echo "__version__ = \"$BUMPED_FROM\"" > "$ROOT/src/voitta_desktop/_version.py"
+    echo "[build_app] build failed: version put back to $BUMPED_FROM" >&2
+  fi
+  return "$status"
+}
+trap restore_version EXIT
+
+if [ "$BUMP" -eq 1 ]; then
+  CURRENT_VER=$(read_version)
+  NEW_VER=$(next_version "$CURRENT_VER")
+  while [ -n "$(git tag -l "v$NEW_VER")" ]; do
+    NEW_VER=$(next_version "$NEW_VER")
+  done
   sed -i '' "s/^version = \"$CURRENT_VER\"/version = \"$NEW_VER\"/" pyproject.toml
+  BUMPED_FROM="$CURRENT_VER"
   echo "[build_app] version bump: $CURRENT_VER → $NEW_VER"
 fi
 
