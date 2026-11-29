@@ -790,6 +790,11 @@ class ToolGateMiddleware(FastMCPMiddleware):
             raise
 
 
+def browser_settings(app_ref) -> dict:
+    """Settings → Voitta Browser, from the app's config (AppBase keeps it in _config)."""
+    return (getattr(app_ref, "_config", None) or {}).get("voitta_browser") or {}
+
+
 def _runs_voitta_browser(server: dict) -> bool:
     """An MCP server entry that starts Voitta Browser's own MCP adapter (`voitta-browser mcp`)."""
     if server.get("kind") != "subprocess":
@@ -835,7 +840,7 @@ def build_mcp_proxy(app_ref, port: int):
     # with a warning — the prefix is the tool-name namespace and required.
     # Voitta Browser built in (mcpproxy/browser.py): this process serves the browser tools, one agent per Claude
     # Code window. An entry that runs voitta-browser as an external process would list the same tools again.
-    browser_cfg = (getattr(app_ref, "config", None) or {}).get("voitta_browser") or {}
+    browser_cfg = browser_settings(app_ref)
     builtin_browser = browser_cfg.get("mode") == "builtin"
     if builtin_browser:
         external = [s for s in mcp_servers if _runs_voitta_browser(s)]

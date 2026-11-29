@@ -113,3 +113,15 @@ def test_a_source_run_leaves_the_native_host_alone_and_a_bundle_registers_itself
     monkeypatch.setattr(_sys, "argv", [str(app / "Contents" / "MacOS" / "Voitta Desktop")])
     out = browser.register_native_host()
     assert calls == [([browser.DEV_EXTENSION_ID], str(app.resolve()))] and out.startswith("native host: Voitta Desktop.app")
+
+
+def test_the_mode_is_read_from_where_the_app_keeps_its_config():
+    """Was wrong on the first deploy (2026-11-29): read app_ref.config, which the app does not have, so built-in
+    mode never switched on."""
+    import inspect
+    from types import SimpleNamespace
+    import app_base
+    from mcpproxy.server import browser_settings
+    assert "self._config = " in inspect.getsource(app_base.AppBase._init_base)
+    assert browser_settings(SimpleNamespace(_config={"voitta_browser": {"mode": "builtin"}})) == {"mode": "builtin"}
+    assert browser_settings(SimpleNamespace()) == {}
