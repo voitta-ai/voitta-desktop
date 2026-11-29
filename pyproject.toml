@@ -57,6 +57,11 @@ sources = [
     "proxy",
     "ui",
     "images",
+    # Voitta Browser's Python side (stdlib only on the paths Desktop uses):
+    # the native host Chrome starts through `--browser-host`. From the sibling
+    # checkout for now; a pinned wheel once voitta-browser's package is split
+    # (its docs/13-refactor-plan.md, P1 and P4).
+    "../voitta-browser/connector/src/voitta_browser",
 ]
 
 # Run-time Python deps shipped INSIDE the .app bundle.
