@@ -71,7 +71,7 @@ requires = [
     # in vendor/voitta-browser/, put there by scripts/vendor_voitta_browser.sh,
     # which also rewrites this line. Its core needs nothing else; the wheel's
     # [mcp] extra is not installed (fastmcp brings its own, older mcp).
-    "./vendor/voitta-browser/voitta_browser-0.1.0.87-py3-none-any.whl",
+    "./vendor/voitta-browser/voitta_browser-0.1.0.89-py3-none-any.whl",
 
     # macOS native UI bindings
     "pyobjc-framework-Cocoa>=10.0",
