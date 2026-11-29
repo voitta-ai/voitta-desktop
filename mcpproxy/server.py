@@ -10,7 +10,6 @@ import re
 import shutil
 import time
 import weakref
-from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -695,11 +694,6 @@ class ToolGateMiddleware(FastMCPMiddleware):
             # itself (get_vt_object) would otherwise never be listed.
             grouped = {name for g in tool_groups for name in g["tools"]}
             builtin = sorted(t.name for t in tools if t.name not in grouped)
-            from .browser import PREFIX as _BROWSER
-            web = [n for n in builtin if n.startswith(f"{_BROWSER}_browser_")]
-            builtin = [n for n in builtin if n not in web]
-            if web:
-                tool_groups = [{"prefix": _BROWSER, "label": "Voitta Browser (built-in)", "tools": web}] + tool_groups
             if builtin:
                 tool_groups = [{"prefix": "", "label": "Voitta Desktop (built-in)",
                                 "tools": builtin}] + tool_groups
@@ -790,20 +784,6 @@ class ToolGateMiddleware(FastMCPMiddleware):
             raise
 
 
-def browser_settings(app_ref) -> dict:
-    """Settings → Voitta Browser, from the app's config (AppBase keeps it in _config)."""
-    return (getattr(app_ref, "_config", None) or {}).get("voitta_browser") or {}
-
-
-def _runs_voitta_browser(server: dict) -> bool:
-    """An MCP server entry that starts Voitta Browser's own MCP adapter (`voitta-browser mcp`)."""
-    if server.get("kind") != "subprocess":
-        return False
-    cmd = (server.get("subprocess") or {}).get("command") or []
-    words = [str(w) for w in (cmd if isinstance(cmd, list) else str(cmd).split())]
-    return bool(words) and Path(words[0]).name == "voitta-browser" and "mcp" in words[1:2]
-
-
 def build_mcp_proxy(app_ref, port: int):
     """Assemble the unified FastMCP proxy mounting every entry in
     ``app_ref.mcp_servers``. Returns the server; does not start it."""
@@ -838,15 +818,15 @@ def build_mcp_proxy(app_ref, port: int):
     # Mount every server. Each entry produces one ResilientFastMCPProxy with
     # a factory derived from its auth.type. Empty-prefix entries are skipped
     # with a warning — the prefix is the tool-name namespace and required.
-    # Voitta Browser built in (mcpproxy/browser.py): this process serves the browser tools, one agent per Claude
-    # Code window. An entry that runs voitta-browser as an external process would list the same tools again.
-    browser_cfg = browser_settings(app_ref)
-    builtin_browser = browser_cfg.get("mode") == "builtin"
-    if builtin_browser:
-        external = [s for s in mcp_servers if _runs_voitta_browser(s)]
-        if external:
-            logger.info("voitta browser built in: not mounting %s", ", ".join(s.get("name", "?") for s in external))
-        mcp_servers = [s for s in mcp_servers if not _runs_voitta_browser(s)]
+    # Voitta Browser built in (mcpproxy/browser.py): an entry of kind "voitta_browser", served by this process. At
+    # most one: two would serve the same browser under two prefixes, so neither is mounted and the log says why.
+    from . import browser as _browser
+    browser_entries = [s for s in mcp_servers if s.get("kind") == _browser.KIND]
+    mcp_servers = [s for s in mcp_servers if s.get("kind") != _browser.KIND]
+    if len(browser_entries) > 1:
+        logger.error("mcp_server: %d Voitta Browser entries (%s); none mounted: delete all but one in Settings",
+                     len(browser_entries), ", ".join(s.get("name") or "?" for s in browser_entries))
+        browser_entries = []
 
     proxies: list[tuple[str, str, ResilientFastMCPProxy]] = []
     for server in mcp_servers:
@@ -874,25 +854,26 @@ def build_mcp_proxy(app_ref, port: int):
         display_url = url or _stdio_display_url(server)
         proxies.append((server.get("name") or prefix, display_url, proxy))
 
+    # ── Built-in tools ──────────────────────────────────────────────
+
+    for entry in browser_entries:
+        prefix = (entry.get("prefix") or "").strip()
+        if not prefix:
+            logger.error("mcp_server %r not mounted: empty prefix", entry.get("name"))
+            continue
+        agents = _browser.Agents(app=_browser.this_app())
+        backend = _browser.BuiltinBrowser(entry, app_ref, agents)
+        backend.mount(main_server)
+        app_ref._browser_agents = agents
+        proxies.append((entry.get("name") or prefix, "built in", backend))
+        if backend._last_refresh_error:
+            logger.error("voitta browser: %s", backend._last_refresh_error)
+        logger.info("voitta browser built in: %d tools under %s_", backend.peek_cached(), prefix)
+
     # Expose proxies for the menu's "Refresh LLM Tools" popup. URLs are
     # display-only — if the user edits a URL via Settings later, they need
     # to restart for the running proxy to reflect it.
     app_ref._mcp_backends = proxies
-
-    # ── Built-in tools ──────────────────────────────────────────────
-
-    if builtin_browser:
-        try:
-            from . import browser as _browser
-            def _window_alive(key: str) -> bool:
-                gate = getattr(app_ref, "_tool_gate", None)
-                sessions = getattr(gate, "_window_sessions", {}).get(key) if gate else None
-                return True if sessions is None else bool(list(sessions))   # unknown keys (no window id): idle rule only
-            app_ref._browser_agents = _browser.Agents(profile=browser_cfg.get("profile") or None, alive=_window_alive)
-            names = _browser.mount(main_server, app_ref._browser_agents)
-            logger.info("voitta browser built in: %d tools; %s", len(names), _browser.register_native_host())
-        except Exception as exc:                 # the browser package missing from a build must not stop the proxy
-            logger.error("voitta browser built in: not available: %s", exc, exc_info=True)
 
     @main_server.tool()
     def get_vt_object(hash: str) -> Image | str:

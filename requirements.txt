@@ -29,3 +29,6 @@ Pillow>=10.0
 
 # Brotli response decoding (Anthropic serves br-encoded bodies)
 brotli>=1.1.0
+
+# Voitta Browser: the vendored release (scripts/vendor_voitta_browser.sh rewrites this line; no [mcp] extra)
+./vendor/voitta-browser/voitta_browser-0.1.0.87-py3-none-any.whl

@@ -318,7 +318,7 @@ class SettingsWindowMixin:
         # restart if anything changed.
         mcp_servers_changed = _mcp_servers_diff(
             self.mcp_servers, new_config.get("mcp_servers", [])
-        ) or ((self._config or {}).get("voitta_browser") or {}) != (new_config.get("voitta_browser") or {})
+        )
 
         old_keys = set(self._auth.keys())
         self._config = new_config

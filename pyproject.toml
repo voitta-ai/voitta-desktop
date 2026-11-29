@@ -57,11 +57,6 @@ sources = [
     "proxy",
     "ui",
     "images",
-    # Voitta Browser's Python side (stdlib only on the paths Desktop uses):
-    # the native host Chrome starts through `--browser-host`. From the sibling
-    # checkout for now; a pinned wheel once voitta-browser's package is split
-    # (its docs/13-refactor-plan.md, P1 and P4).
-    "../voitta-browser/connector/src/voitta_browser",
 ]
 
 # Run-time Python deps shipped INSIDE the .app bundle.
@@ -70,6 +65,13 @@ requires = [
     # --only-binary :all: to pip so we point at a locally pre-built
     # wheel under wheels/. build_app.sh rebuilds it on first run.
     "./wheels/rumps-0.4.0-py3-none-any.whl",
+
+    # Voitta Browser (its native host, which Chrome starts as `Voitta Desktop
+    # --browser-host`, and the tools mcpproxy/browser.py serves): the release
+    # in vendor/voitta-browser/, put there by scripts/vendor_voitta_browser.sh,
+    # which also rewrites this line. Its core needs nothing else; the wheel's
+    # [mcp] extra is not installed (fastmcp brings its own, older mcp).
+    "./vendor/voitta-browser/voitta_browser-0.1.0.87-py3-none-any.whl",
 
     # macOS native UI bindings
     "pyobjc-framework-Cocoa>=10.0",

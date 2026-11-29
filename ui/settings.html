@@ -630,22 +630,6 @@
     </div>
   </div>
 
-  <h2>Voitta Browser</h2>
-  <div class="card" id="voitta-browser-card">
-    <div class="field">
-      <label></label>
-      <div class="checkboxes" style="flex-direction:column; align-items:flex-start; gap:8px;">
-        <label><input type="radio" name="vb_mode" id="vb_mode_builtin" value="builtin"> <strong>Built in</strong> &nbsp;<span style="color:var(--text-secondary);">— Voitta Desktop serves the browser tools (web_browser_…); each Claude Code window is its own agent with its own tabs</span></label>
-        <label><input type="radio" name="vb_mode" id="vb_mode_external" value="external"> <strong>External process</strong> &nbsp;<span style="color:var(--text-secondary);">— an MCP server entry runs <code>voitta-browser mcp</code>; all windows share one agent</span></label>
-      </div>
-    </div>
-    <div class="field">
-      <label for="vb_profile">Chrome profile</label>
-      <input type="text" id="vb_profile" placeholder="the only one with the extension">
-    </div>
-    <div class="field"><label></label><span style="color:var(--text-secondary);">Changing this takes effect after a restart of Voitta Desktop.</span></div>
-  </div>
-
   <h2>MCP Tools</h2>
   <div class="card" id="mcp-tools-card">
     <input type="text" class="tool-filter" id="tool-filter" placeholder="Filter tools..." oninput="filterTools(this.value)">

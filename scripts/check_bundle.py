@@ -44,6 +44,9 @@ ENTRY_MODULES = [
     "ui.main_thread",
     "ui.settings_window",
     "mcpproxy.server",
+    "mcpproxy.browser",
+    "voitta_browser.native_host",      # what Chrome starts: `Voitta Desktop --browser-host`
+    "voitta_browser.tools",
     "middleware.logger",
     "middleware.tracker",
     "optimizers.object_store",

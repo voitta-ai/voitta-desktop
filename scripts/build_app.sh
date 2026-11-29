@@ -204,10 +204,36 @@ if [ ! -d "$APP_DIR" ] || [ "$CLEAN" -eq 1 ]; then
   "$VENV/bin/briefcase" create macOS app --no-input
 fi
 
+# Voitta Browser: the vendored release must be exactly what latest.json says
+# (scripts/vendor_voitta_browser.sh), and the bundle must hold that wheel.
+# `update` alone never reinstalls requirements, so a newly vendored wheel
+# would otherwise not reach the bundle.
+VB="$ROOT/vendor/voitta-browser"
+VB_WHEEL="$("$VENV/bin/python" - "$VB" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+rel = json.loads((d / "latest.json").read_text())
+for part in ("connector", "extension"):
+    f = d / rel[part]["file"]
+    if hashlib.sha256(f.read_bytes()).hexdigest() != rel[part]["sha256"]:
+        sys.exit(f"[build_app] {f.name} does not match vendor/voitta-browser/latest.json: vendor it again")
+print(rel["connector"]["file"])
+PY
+)"
+grep -qF "./vendor/voitta-browser/$VB_WHEEL" "$ROOT/pyproject.toml" \
+  || { echo "[build_app] pyproject.toml does not name the vendored $VB_WHEEL: run scripts/vendor_voitta_browser.sh" >&2; exit 1; }
+VB_VERSION="$(echo "$VB_WHEEL" | sed -E 's/^voitta_browser-(.+)-py3-none-any\.whl$/\1/')"
+UPDATE_REQS=""
+if ! ls -d "$APP_DIR/Contents/Resources/app_packages/voitta_browser-$VB_VERSION.dist-info" >/dev/null 2>&1; then
+  echo "[build_app] Voitta Browser $VB_VERSION is not in the bundle: reinstalling requirements..."
+  UPDATE_REQS="--update-requirements"
+fi
+
 # briefcase update — re-stages source + resources without re-installing
-# wheels. Cheap; keeps the bundle in sync with local edits.
+# wheels (unless the Voitta Browser wheel changed, above).
 echo "[build_app] briefcase update (sync source + resources)..."
-"$VENV/bin/briefcase" update macOS app --no-input
+"$VENV/bin/briefcase" update macOS app --no-input $UPDATE_REQS
 
 # `update` refreshes the code but NOT Info.plist — only `create` writes that.
 # So every build after the first ships a bundle whose Finder-visible version

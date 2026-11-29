@@ -271,14 +271,6 @@ def _default_config() -> dict:
             # the loop only while Voitta is running.
             "armed": False,
         },
-        "voitta_browser": {
-            # How Claude Code windows reach Voitta Browser (the Chrome extension):
-            #   "external": through an MCP server entry running `voitta-browser mcp` (one process, one agent)
-            #   "builtin":  served by this app, one agent per Claude Code window (mcpproxy/browser.py);
-            #               entries running voitta-browser are then not mounted, so the tools are not listed twice
-            "mode": "external",
-            "profile": "",               # a Chrome profile's name or id when several have the extension; "" = the only one
-        },
         "mcp_servers": _default_mcp_servers(),
     }
 

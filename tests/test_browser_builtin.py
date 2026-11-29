@@ -1,127 +1,217 @@
-"""Voitta Browser built in (mcpproxy/browser.py): the tools register with Voitta Browser's own definitions, each
-Claude Code window gets its own agent and label, and an external voitta-browser entry is not mounted twice."""
+"""Voitta Browser built in (mcpproxy/browser.py): an MCP Servers entry of kind "voitta_browser".
+
+The tools are Voitta Browser's own definitions; each Claude Code window is its own agent with a label people can tell
+apart, or none is made; an agent closes when its sessions are gone; nothing is registered at start, and a Mac whose
+Voitta Browser belongs to someone else is refused with the fix; the vendored release is exactly what this checkout
+names, and the dev venv runs it.
+"""
 import asyncio
+import gc
+import hashlib
 import json
-import sys
+import re
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from fastmcp import FastMCP
 
-BROWSER_SRC = Path(__file__).resolve().parents[2] / "voitta-browser" / "connector" / "src"
-if BROWSER_SRC.is_dir():
-    sys.path.insert(0, str(BROWSER_SRC))
-pytest.importorskip("voitta_browser.tools")
+from mcpproxy import browser
 
-from fastmcp import FastMCP  # noqa: E402
-
-from mcpproxy import browser  # noqa: E402
-from mcpproxy.server import _runs_voitta_browser  # noqa: E402
-
-BASELINE = BROWSER_SRC.parent / "tests" / "fixtures" / "tools-baseline.json"
+ROOT = Path(__file__).resolve().parents[1]
+VENDOR = ROOT / "vendor" / "voitta-browser"
 
 
-def norm(schema: dict) -> str:
-    s = json.loads(json.dumps(schema))
-    s.pop("title", None)
-    s.pop("additionalProperties", None)        # fastmcp adds it: unknown arguments are refused, nothing else changes
-    for p in s.get("properties", {}).values():
-        p.pop("title", None)
-    s["required"] = sorted(s.get("required", []))
-    return json.dumps(s, sort_keys=True)
+# ---------------------------------------------------------------- the vendored release
+def test_the_vendored_release_is_whole_and_named_everywhere_and_the_venv_runs_it():
+    rel = json.loads((VENDOR / "latest.json").read_text())
+    for part in ("connector", "extension"):
+        f = VENDOR / rel[part]["file"]
+        assert hashlib.sha256(f.read_bytes()).hexdigest() == rel[part]["sha256"], f"{f.name}: vendor it again"
+    wheel = rel["connector"]["file"]
+    assert f'"./vendor/voitta-browser/{wheel}",' in (ROOT / "pyproject.toml").read_text()
+    assert f"./vendor/voitta-browser/{wheel}" in (ROOT / "requirements.txt").read_text()
+    assert len(re.findall(r"voitta_browser-[^\"\s]+\.whl", (ROOT / "pyproject.toml").read_text())) == 1
+    assert version("voitta-browser") == rel["version"], "the venv runs another Voitta Browser: pip install -r requirements.txt"
+    assert "voitta-browser/connector/src" not in (ROOT / "pyproject.toml").read_text()      # no sibling checkout
 
 
-def test_the_tools_are_voitta_browsers_own_definitions():
-    srv = FastMCP("t")
-    names = browser.mount(srv, browser.Agents())
-    tools = {t.name: t for t in asyncio.run(srv.list_tools())}
-    assert len(names) == 20 and set(names) == set(tools)
-    if BASELINE.exists():
-        base = {t["name"]: t for t in json.loads(BASELINE.read_text())["tools"]}
-        for name, t in tools.items():
-            b = base[name.removeprefix("web_")]
-            assert t.description == b["description"], name
-            assert norm(t.parameters) == norm(b["input_schema"]), name
+# ---------------------------------------------------------------- the tools
+def _defs(server):
+    tools = asyncio.run(server.list_tools())
+    return {t.name: t for t in tools}
 
 
-def test_each_window_is_its_own_agent_with_a_label_people_can_tell_apart(monkeypatch):
-    monkeypatch.setattr(browser, "_project_of", lambda w: {"1@a": "voitta-kvm", "2@b": "voitta-kvm", "3@c": "FUSION"}.get(w))
-    agents = browser.Agents()
-
-    async def run():
-        a = await agents.get("1@a", "1@a", "s1")
-        b = await agents.get("2@b", "2@b", "s2")
-        c = await agents.get("3@c", "3@c", "s3")
-        again = await agents.get("1@a", "1@a", "s1")
-        assert again is a and a.link is not b.link
-        assert [a.label, b.label, c.label] == ["Desktop · voitta-kvm", "Desktop · voitta-kvm (2)", "Desktop · FUSION"]
-        assert a.link.client["label"] == a.label and a.link.client["program"] == "Voitta Desktop"
-        await agents.forget("2@b")
-        assert agents.labels() == ["Desktop · FUSION", "Desktop · voitta-kvm"]
-        await agents.close_all()
-        assert agents.labels() == []
-    asyncio.run(run())
+class FakeApp:
+    def __init__(self):
+        self._mcp_tools, self._mcp_upstream_instructions = {}, {}
 
 
-def test_labels_without_a_window_and_with_odd_folder_names():
-    assert browser.label_for(None, "abcdef123", set()) == "Desktop · session abcdef"
-    assert browser.label_for(None, None, set()) == "Desktop · Desktop"
-    assert browser.label_for("notawindow", None, {"Desktop · Desktop"}) == "Desktop · Desktop (2)"
-
-
-@pytest.mark.parametrize("entry, runs", [
-    ({"kind": "subprocess", "subprocess": {"template": "command", "command": ["/Users/x/.local/bin/voitta-browser", "mcp", "--label", "Desktop"]}}, True),
-    ({"kind": "subprocess", "subprocess": {"template": "command", "command": "voitta-browser mcp --label Desktop"}}, True),
-    ({"kind": "subprocess", "subprocess": {"template": "command", "command": ["voitta-browser", "serve"]}}, False),
-    ({"kind": "subprocess", "subprocess": {"template": "npx", "command": ["chrome-devtools-mcp"]}}, False),
-    ({"kind": "http", "url": "http://127.0.0.1:8765/mcp"}, False),
-])
-def test_which_entries_run_voitta_browser(entry, runs):
-    assert _runs_voitta_browser(entry) is runs
-
-
-def test_an_agent_whose_window_closed_is_dropped_and_one_still_open_is_kept(monkeypatch):
-    monkeypatch.setattr(browser, "_project_of", lambda w: w)
-    open_windows = {"1@a"}
-    agents = browser.Agents(alive=lambda key: key in open_windows)
-    closed = []
-
-    async def run():
-        a = await agents.get("1@a", "1@a", None)
-        b = await agents.get("2@b", "2@b", None)
-        for x in (a, b):
-            async def close(label=x.label):
-                closed.append(label)
-            x.link.close = close
-        await agents.sweep(now=a.last_call + 30)            # half a minute: nothing closes yet
-        assert closed == []
-        await agents.sweep(now=a.last_call + 120)           # window 2 has no connection left
-        assert closed == ["Desktop · 2@b"] and agents.labels() == ["Desktop · 1@a"]
-        await agents.sweep(now=a.last_call + browser.IDLE_S + 1)   # still open, but idle for half an hour
-        assert closed == ["Desktop · 2@b", "Desktop · 1@a"]
-    asyncio.run(run())
-
-
-def test_a_source_run_leaves_the_native_host_alone_and_a_bundle_registers_itself(monkeypatch, tmp_path):
-    import sys as _sys
-    calls = []
-    monkeypatch.setattr("voitta_browser.install.install", lambda ids, desktop_app=None: calls.append((ids, desktop_app)) or ["m"])
-    monkeypatch.setattr("voitta_browser.paths.config", lambda: {})
-    assert browser.register_native_host().startswith("not from an app bundle") and calls == []
-    app = tmp_path / "Voitta Desktop.app"
-    (app / "Contents" / "MacOS").mkdir(parents=True)
-    (app / "Contents" / "MacOS" / "Voitta Desktop").write_text("")
-    monkeypatch.setattr(_sys, "argv", [str(app / "Contents" / "MacOS" / "Voitta Desktop")])
-    out = browser.register_native_host()
-    assert calls == [([browser.DEV_EXTENSION_ID], str(app.resolve()))] and out.startswith("native host: Voitta Desktop.app")
-
-
-def test_the_mode_is_read_from_where_the_app_keeps_its_config():
-    """Was wrong on the first deploy (2026-11-29): read app_ref.config, which the app does not have, so built-in
-    mode never switched on."""
+def test_the_entry_serves_voitta_browsers_own_tools_under_its_prefix():
+    """Each tool is exactly Voitta Browser's function: its docstring as description, its parameters (and which are
+    required) as the schema. voitta-browser's own tests pin those against what its MCP adapter lists."""
     import inspect
-    from types import SimpleNamespace
-    import app_base
-    from mcpproxy.server import browser_settings
-    assert "self._config = " in inspect.getsource(app_base.AppBase._init_base)
-    assert browser_settings(SimpleNamespace(_config={"voitta_browser": {"mode": "builtin"}})) == {"mode": "builtin"}
-    assert browser_settings(SimpleNamespace()) == {}
+    from voitta_browser.link import Link
+    from voitta_browser.tools import build_tools
+    app = FakeApp()
+    server = FastMCP("t")
+    backend = browser.BuiltinBrowser({"kind": "voitta_browser", "prefix": "Val"}, app, browser.Agents(app=None))
+    names = backend.mount(server)
+    ours = _defs(server)
+    assert sorted(ours) == sorted(names) and len(names) == 20 and all(n.startswith("Val_browser_") for n in names)
+    assert app._mcp_tools["Val"] == sorted(names) and backend.peek_cached() == 20
+    assert "You are driving a real Chrome browser" in app._mcp_upstream_instructions["Val"]
+    for f in build_tools(Link(client={"label": "x"})):
+        mine = ours[f"Val_{f.__name__}"]
+        assert mine.description == inspect.cleandoc(f.__doc__), f.__name__
+        params = inspect.signature(f).parameters
+        assert sorted(mine.parameters.get("properties", {})) == sorted(params), f.__name__
+        assert sorted(mine.parameters.get("required", [])) == sorted(
+            n for n, p in params.items() if p.default is inspect.Parameter.empty), f.__name__
+
+
+# ---------------------------------------------------------------- agents
+def test_an_agent_is_labelled_by_its_project_or_its_client_and_otherwise_refused():
+    assert browser.label_for("voitta-kvm", "claude-code", set()) == "Desktop · voitta-kvm"
+    assert browser.label_for(None, "claude-code", set()) == "Desktop · claude-code"
+    assert browser.label_for("a/b:c", None, set()) == "Desktop · abc"
+    assert browser.label_for("x", None, {"Desktop · x"}) == "Desktop · x (2)"
+    for project, client in ((None, None), ("", ""), ("::", None)):
+        with pytest.raises(ValueError, match="told apart"):
+            browser.label_for(project, client, set())
+
+
+class FakeLink:
+    def __init__(self, *a, **k):
+        self.client, self.closed = k.get("client"), False
+
+    async def close(self):
+        self.closed = True
+
+
+class Session:                                    # an MCP session object (weakly referenced by its agent)
+    pass
+
+
+def test_agents_per_window_and_closed_when_their_sessions_are_gone(monkeypatch):
+    import voitta_browser.link, voitta_browser.tools
+    monkeypatch.setattr(voitta_browser.link, "Link", FakeLink)
+    monkeypatch.setattr(voitta_browser.tools, "build_tools", lambda link: [])
+    monkeypatch.setattr(browser, "setup_problem", lambda app: None)
+
+    async def go():
+        agents = browser.Agents(app=Path("/Applications/Voitta Desktop.app"))
+        s1, s2 = Session(), Session()
+        a = await agents.get("1@x", "voitta-kvm", "claude-code", s1)
+        assert a is await agents.get("1@x", "voitta-kvm", "claude-code", s2)        # one window, two sessions
+        b = await agents.get("2@y", "voitta-kvm", "claude-code", Session())
+        assert agents.labels() == ["Desktop · voitta-kvm", "Desktop · voitta-kvm (2)"]
+        gc.collect()                                                                 # b's only session is gone
+        await agents.sweep()
+        assert agents.labels() == ["Desktop · voitta-kvm"] and b.link.closed and not a.link.closed
+        del s1
+        gc.collect()
+        await agents.sweep()
+        assert agents.labels() == ["Desktop · voitta-kvm"]                           # s2 still holds the window
+        del s2
+        gc.collect()
+        await agents.sweep()
+        assert agents.labels() == [] and a.link.closed
+    asyncio.run(go())
+
+
+def test_an_agent_closes_when_its_window_exits_though_a_session_still_holds_it(monkeypatch):
+    import os
+    import subprocess
+    import voitta_browser.link, voitta_browser.tools
+    monkeypatch.setattr(voitta_browser.link, "Link", FakeLink)
+    monkeypatch.setattr(voitta_browser.tools, "build_tools", lambda link: [])
+    monkeypatch.setattr(browser, "setup_problem", lambda app: None)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+
+    async def go():
+        agents = browser.Agents(app=Path("/x.app"))
+        keep = Session()
+        await agents.get(f"{gone.pid}@1", "p", "c", keep)
+        await agents.get(f"{os.getpid()}@1", "q", "c", keep)
+        await agents.get("some-session-id", None, "c", keep)
+        await agents.sweep()
+        assert agents.labels() == ["Desktop · c", "Desktop · q"]
+    asyncio.run(go())
+
+
+def test_no_agent_is_made_while_voitta_browser_is_not_set_up_for_this_app(monkeypatch):
+    monkeypatch.setattr(browser, "setup_problem", lambda app: "not set up: Voitta Browser… → Install")
+
+    async def go():
+        agents = browser.Agents(app=Path("/Applications/Voitta Desktop.app"))
+        with pytest.raises(browser.NotSetUp, match="Install"):
+            await agents.get("1@x", "p", "claude-code", Session())
+        assert agents.labels() == []
+    asyncio.run(go())
+
+
+def test_there_is_no_idle_timer():
+    src = (ROOT / "mcpproxy" / "browser.py").read_text()
+    assert "IDLE" not in src and "last_call" not in src
+
+
+# ---------------------------------------------------------------- set-up: checked at start, done by Install
+@pytest.fixture
+def vb_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOITTA_BROWSER_HOME", str(tmp_path / "vb"))
+    return tmp_path
+
+
+def _app(tmp_path) -> Path:
+    app = tmp_path / "Voitta Desktop.app"
+    exe = app / "Contents" / "MacOS" / "Voitta Desktop"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    return app
+
+
+def test_setup_problems_name_what_is_wrong_and_the_fix(vb_home, monkeypatch):
+    from voitta_browser import install as vb
+    app = _app(vb_home)
+    assert "runs from source" in browser.setup_problem(None)
+    assert "not set up on this Mac" in browser.setup_problem(app)
+    vb.install([browser.EXTENSION_ID], user_data_dir=str(vb_home / "chrome"))                 # the kvm route's install
+    assert "installed by voitta-browser" in browser.setup_problem(app)
+    with pytest.raises(vb.OwnerConflict):
+        browser.install_native_host(app)                                                    # Install refuses too
+    vb.uninstall()
+    monkeypatch.setattr(vb, "target_dirs", lambda browsers, udd: [vb_home / "chrome" / "NativeMessagingHosts"])
+    browser.install_native_host(app)
+    assert browser.setup_problem(app) is None
+    other = vb_home / "elsewhere"
+    other.mkdir()
+    assert "another copy of Voitta Desktop" in browser.setup_problem(_app(other))
+
+
+def test_nothing_is_registered_at_start():
+    src = (ROOT / "mcpproxy" / "server.py").read_text() + (ROOT / "mcpproxy" / "browser.py").read_text()
+    calls = [m.start() for m in re.finditer(r"install_native_host\(", src)]
+    assert len(calls) == 1                     # its definition only: the menu's Install is the one caller (step B)
+
+
+def test_this_app_is_found_from_the_binary_and_none_from_source(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    monkeypatch.setattr(browser.sys, "argv", [str(app / "Contents" / "MacOS" / "Voitta Desktop")])
+    assert browser.this_app() == app.resolve()
+    monkeypatch.setattr(browser.sys, "argv", [str(ROOT / "app.py")])
+    monkeypatch.setattr(browser.sys, "executable", str(ROOT / ".venv" / "bin" / "python"))
+    assert browser.this_app() is None
+
+
+# ---------------------------------------------------------------- an ordinary MCP Servers entry
+def test_no_mode_switch_no_guessing_no_special_case():
+    server = (ROOT / "mcpproxy" / "server.py").read_text()
+    for gone in ("voitta_browser\") or {}", "_runs_voitta_browser", "browser_settings", "Voitta Browser (built-in)",
+                 "builtin_browser"):
+        assert gone not in server, gone
+    settings = (ROOT / "ui" / "settings.js").read_text() + (ROOT / "ui" / "settings.html").read_text()
+    assert "browser_mode" not in settings and "'voitta_browser'" in settings
+    assert "voitta_browser" not in (ROOT / "config.py").read_text()
