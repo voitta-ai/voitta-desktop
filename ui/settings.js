@@ -637,6 +637,10 @@ function loadProxy() {
   document.getElementById('suppress_codex_popup').checked = tools.suppress_codex_popup !== false;
   // Default false — Claude Code windows get the popup unless this is on.
   document.getElementById('suppress_claude_popup').checked = tools.suppress_claude_popup === true;
+
+  var vb = config.voitta_browser || {};
+  document.getElementById(vb.mode === 'builtin' ? 'vb_mode_builtin' : 'vb_mode_external').checked = true;
+  document.getElementById('vb_profile').value = vb.profile || '';
 }
 
 function collectAll() {
@@ -686,6 +690,10 @@ function collectAll() {
     suppress_codex_popup: document.getElementById('suppress_codex_popup').checked,
     suppress_claude_popup: document.getElementById('suppress_claude_popup').checked,
   };
+  config.voitta_browser = Object.assign({}, config.voitta_browser || {}, {
+    mode: document.getElementById('vb_mode_builtin').checked ? 'builtin' : 'external',
+    profile: document.getElementById('vb_profile').value.trim(),
+  });
   config.disabled_tools = collectDisabledTools();
   return config;
 }
