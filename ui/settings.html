@@ -469,6 +469,9 @@
   .act-card { display: flex; flex-direction: column; gap: 10px; }
   .act-intro, .act-note { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
   .act-note code, .act-intro code { font-family: ui-monospace, monospace; font-size: 11px; }
+  .act-note ol { margin: 6px 0 0 18px; padding: 0; }
+  .act-note li { margin: 4px 0; }
+  .btn.btn-small { padding: 2px 8px; font-size: 11px; }
   .act-rows { display: flex; flex-direction: column; gap: 6px; }
   .act-row { display: grid; grid-template-columns: 22px 150px 1fr; gap: 8px; align-items: baseline;
              font-size: 13px; }
@@ -742,6 +745,34 @@
       <span class="act-summary" id="act-mod-summary"></span>
     </div>
     <div class="act-result" id="act-mod-result"></div>
+  </div>
+
+  <h2>Voitta Browser</h2>
+  <div class="card act-card">
+    <div class="act-intro">Lets Claude Code windows use your own Chrome through Voitta Desktop: each window
+      gets its own agent and its own tabs.</div>
+    <div id="act-browser-rows" class="act-rows"></div>
+    <div class="act-buttons">
+      <button class="btn btn-primary" id="act-browser-install" onclick="runAction('browser_install')">Install</button>
+      <button class="btn" id="act-browser-remove" onclick="runAction('browser_remove')">Remove</button>
+      <button class="btn" onclick="runAction('browser_check')">Check again</button>
+      <span class="act-summary" id="act-browser-summary"></span>
+    </div>
+    <div class="act-result" id="act-browser-result"></div>
+    <div class="act-note" id="act-browser-steps">
+      Install unpacks the extension, registers Voitta Desktop with Chrome and adds the
+      <b>Voitta Browser</b> entry to Settings → MCPs (restart Voitta Desktop when asked).
+      Chrome only takes an extension from outside its store by hand, once:
+      <ol>
+        <li><button class="btn btn-small" onclick="runAction('browser_extensions')">Open chrome://extensions</button>
+          and switch on <b>Developer mode</b> (top right).</li>
+        <li>Press <b>Load unpacked</b> and choose the folder below. In the file chooser, press
+          <b>⌘⇧G</b> and paste the path:
+          <code id="act-browser-folder"></code>
+          <button class="btn btn-small" onclick="runAction('browser_copy_folder')">Copy path</button></li>
+        <li>Press <b>Check again</b> here until it says <b>Ready</b>.</li>
+      </ol>
+    </div>
   </div>
 
   <h2>MCP tools</h2>

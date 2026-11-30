@@ -6,7 +6,8 @@ this module registers them under the entry's prefix and sends each call to the c
 
     window (x-voitta-claude-window header; else the MCP session)
         └─ Agent: a voitta_browser Link + build_tools(link)      made at the window's first browser call
-              labelled "Desktop · <project folder>", else "Desktop · <MCP client name>"; neither = refused
+              labelled "<project folder>", else "<MCP client name>"; neither = refused
+              (Chrome shows it as the tab group "Voitta · <label>")
               closed when its window's process exits or none of its MCP sessions is left (no idle timer)
 
 Chrome reaches the agents through Voitta Browser's native host, which is this app's own binary
@@ -111,15 +112,15 @@ def _window_alive(key: str) -> bool:
 
 
 def label_for(project: str | None, client: str | None, taken: set[str]) -> str:
-    """"Desktop · <project>" or "Desktop · <client>", numbered when taken. Raises ValueError with neither: an agent
-    nobody can tell apart in the browser's panel is not made."""
-    base = re.sub(r"[^\w .@-]", "", project or client or "")[:LABEL_MAX - 12].strip()
+    """"<project>" or "<client>", numbered when taken. Raises ValueError with neither: an agent nobody can tell
+    apart in the browser's panel is not made. Voitta Browser titles the agent's tab group "Voitta · <label>"."""
+    base = re.sub(r"[^\w .@-]", "", project or client or "")[:LABEL_MAX - 6].strip()
     if not base:
         raise ValueError("this MCP client sends neither a Claude Code window id nor a client name, so its agent "
                          "could not be told apart in Voitta Browser's panel")
-    label, n = f"Desktop · {base}", 2
+    label, n = base, 2
     while label in taken:
-        label, n = f"Desktop · {base} ({n})", n + 1
+        label, n = f"{base} ({n})", n + 1
     return label
 
 

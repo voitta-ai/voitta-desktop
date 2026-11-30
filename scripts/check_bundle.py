@@ -46,7 +46,7 @@ ENTRY_MODULES = [
     "mcpproxy.server",
     "mcpproxy.browser",
     "mcpproxy.browser_setup",
-    "ui.browser_window",
+    "ui.actions",
     "voitta_browser.native_host",      # what Chrome starts: `Voitta Desktop --browser-host`
     "voitta_browser.tools",
     "middleware.logger",
@@ -142,8 +142,28 @@ def main() -> int:
               "`sources` in pyproject.toml.", file=sys.stderr)
         return 1
 
-    print(f"[check_bundle] ok — {len(ENTRY_MODULES)} entry modules import inside the bundle")
+    error = check_browser_vendor(app_dir)
+    if error:
+        print(f"[check_bundle] {error}", file=sys.stderr)
+        return 1
+
+    print(f"[check_bundle] ok — {len(ENTRY_MODULES)} entry modules import inside the bundle; "
+          "Voitta Browser's extension is shipped")
     return 0
+
+
+def check_browser_vendor(app_dir: pathlib.Path) -> str | None:
+    """The Voitta Browser release Install unpacks must be in the bundle, as in the repo."""
+    import json
+    vendor = app_dir.resolve() / "Contents" / "Resources" / "app" / "vendor" / "voitta-browser"
+    try:
+        rel = json.loads((vendor / "latest.json").read_text())
+    except (OSError, ValueError) as e:
+        return f"Voitta Browser's latest.json is not in the bundle ({e}); add \"vendor\" to sources in pyproject.toml"
+    zip_name = rel["extension"]["file"]
+    if not (vendor / zip_name).is_file():
+        return f"Voitta Browser's extension {zip_name} is not in the bundle"
+    return None
 
 
 if __name__ == "__main__":

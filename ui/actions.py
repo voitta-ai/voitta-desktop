@@ -25,9 +25,12 @@ Host attributes consumed: ``_llm`` (LlmAccounts), ``llm_proxy_port``,
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import logging
 import shutil
+import subprocess
 import time
 
 from llmgw import window_header
@@ -74,8 +77,20 @@ class ActionsMixin:
             "mod": mod,
             "mod_checked_at": getattr(self, "_actions_mod_checked", None),
             "codex_mcp": is_codex_mcp_wired(self.mcp_proxy_port),
+            "browser": self._browser_state(),
             "busy": sorted(getattr(self, "_actions_busy", set())),
         }
+
+    def _browser_state(self) -> dict:
+        """Voitta Browser's state for the Actions tab. Never raises: a broken setup is shown, not hidden
+        (a missing vendor/ folder once made the old Voitta Browser… window fail to open, silently)."""
+        from mcpproxy import browser, browser_setup
+        try:
+            return browser_setup.state(browser.this_app(), self.mcp_servers).to_json()
+        except Exception as e:
+            logger.exception("voitta browser state")
+            return {"code": "error", "message": f"Can't read Voitta Browser's state: {type(e).__name__}: {e}",
+                    "can_install": False, "can_remove": False, "folder": "", "ships": "", "chrome": []}
 
     def _actions_ready(self, state: dict) -> bool:
         """Is Claude Code fully set up at the user level?"""
@@ -132,6 +147,10 @@ class ActionsMixin:
                 "reset_tool_gate", {"ok": True, "message": "Tool gate reset: the next tool listing asks again."})),
             "show_log": lambda: self._reveal_desktop_log(None),
             "stored_conversations": lambda: self.show_stored_conversations(None),
+            "browser_check": lambda: self._push_actions(),
+            "browser_copy_folder": self._browser_copy_folder,
+            "browser_extensions": lambda: subprocess.run(
+                ["open", "-a", "Google Chrome", "chrome://extensions"], check=False),
         }
         if name in simple:
             simple[name]()
@@ -139,6 +158,53 @@ class ActionsMixin:
             self._configure_claude()
         elif name in ("install_mod", "reinstall_mod"):
             self._install_mod(reinstall=name == "reinstall_mod")
+        elif name in ("browser_install", "browser_remove"):
+            self._browser_action(name)
+
+    # ── Voitta Browser ───────────────────────────────────────────────────────
+
+    def _browser_copy_folder(self):
+        from AppKit import NSPasteboard, NSPasteboardTypeString
+        folder = self._browser_state().get("folder") or ""
+        pb = NSPasteboard.generalPasteboard()
+        pb.clearContents()
+        pb.setString_forType_(folder, NSPasteboardTypeString)
+        self._push_actions("browser_copy_folder", {"ok": True, "message": f"Copied: {folder}"})
+
+    def _browser_action(self, name: str):
+        """Install or Remove (mcpproxy/browser_setup.py); the MCP Servers list changes through _apply_settings,
+        so the usual restart prompt follows."""
+        if not self._start(name):
+            return
+        from mcpproxy import browser, browser_setup
+
+        def work():
+            app = browser.this_app()
+            if name == "browser_install":
+                if app is None:
+                    raise RuntimeError(browser.setup_problem(None))
+                return browser_setup.install(app, self.mcp_servers)
+            return browser_setup.remove(self.mcp_servers)
+
+        def done(fut):
+            try:
+                servers, steps = fut.result()
+                result = {"ok": True, "steps": [{"step": s, "ok": True} for s in steps]}
+            except Exception as e:
+                logger.exception("voitta browser %s", name)
+                servers, result = None, {"ok": False, "message": f"{type(e).__name__}: {e}"}
+            self._browser_done(name, servers, result)
+
+        runtime.submit(asyncio.to_thread(work)).add_done_callback(done)
+
+    @on_main_thread
+    def _browser_done(self, name: str, servers: list[dict] | None, result: dict):
+        if servers is not None and servers != self.mcp_servers:
+            cfg = copy.deepcopy(self._config)
+            cfg["mcp_servers"] = servers
+            self._apply_settings(cfg)
+        getattr(self, "_actions_busy", set()).discard(name)
+        self._push_actions(name, result)
 
     def _start(self, name: str) -> bool:
         busy = self.__dict__.setdefault("_actions_busy", set())

@@ -140,7 +140,7 @@ class MenuBuilderMixin:
         # ── Bottom ───────────────────────────────────────────────────────────
         menu_list.append(rumps.MenuItem("About Voitta Desktop", callback=self.show_about))
         menu_list.append(rumps.MenuItem("Settings", callback=self.show_settings))
-        menu_list.append(rumps.MenuItem("Voitta Browser…", callback=self.show_browser_window))
+        menu_list.append(rumps.MenuItem("Voitta Browser…", callback=self._open_browser_settings))
         menu_list.append(rumps.MenuItem("Help", callback=self.show_help))
         menu_list.append(rumps.MenuItem("Quit", callback=self._quit))
 
@@ -181,6 +181,11 @@ class MenuBuilderMixin:
 
     def _open_llm_settings(self, _):
         self._settings_initial_tab = "llms"
+        self.show_settings(None)
+
+    def _open_browser_settings(self, _):
+        """Voitta Browser lives in Settings → Actions (install, remove, state)."""
+        self._settings_initial_tab = "actions"
         self.show_settings(None)
 
     def _rebuild_menu(self):

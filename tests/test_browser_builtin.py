@@ -72,10 +72,10 @@ def test_the_entry_serves_voitta_browsers_own_tools_under_its_prefix():
 
 # ---------------------------------------------------------------- agents
 def test_an_agent_is_labelled_by_its_project_or_its_client_and_otherwise_refused():
-    assert browser.label_for("voitta-kvm", "claude-code", set()) == "Desktop · voitta-kvm"
-    assert browser.label_for(None, "claude-code", set()) == "Desktop · claude-code"
-    assert browser.label_for("a/b:c", None, set()) == "Desktop · abc"
-    assert browser.label_for("x", None, {"Desktop · x"}) == "Desktop · x (2)"
+    assert browser.label_for("voitta-kvm", "claude-code", set()) == "voitta-kvm"
+    assert browser.label_for(None, "claude-code", set()) == "claude-code"
+    assert browser.label_for("a/b:c", None, set()) == "abc"
+    assert browser.label_for("x", None, {"x"}) == "x (2)"
     for project, client in ((None, None), ("", ""), ("::", None)):
         with pytest.raises(ValueError, match="told apart"):
             browser.label_for(project, client, set())
@@ -105,14 +105,14 @@ def test_agents_per_window_and_closed_when_their_sessions_are_gone(monkeypatch):
         a = await agents.get("1@x", "voitta-kvm", "claude-code", s1)
         assert a is await agents.get("1@x", "voitta-kvm", "claude-code", s2)        # one window, two sessions
         b = await agents.get("2@y", "voitta-kvm", "claude-code", Session())
-        assert agents.labels() == ["Desktop · voitta-kvm", "Desktop · voitta-kvm (2)"]
+        assert agents.labels() == ["voitta-kvm", "voitta-kvm (2)"]
         gc.collect()                                                                 # b's only session is gone
         await agents.sweep()
-        assert agents.labels() == ["Desktop · voitta-kvm"] and b.link.closed and not a.link.closed
+        assert agents.labels() == ["voitta-kvm"] and b.link.closed and not a.link.closed
         del s1
         gc.collect()
         await agents.sweep()
-        assert agents.labels() == ["Desktop · voitta-kvm"]                           # s2 still holds the window
+        assert agents.labels() == ["voitta-kvm"]                           # s2 still holds the window
         del s2
         gc.collect()
         await agents.sweep()
@@ -137,7 +137,7 @@ def test_an_agent_closes_when_its_window_exits_though_a_session_still_holds_it(m
         await agents.get(f"{os.getpid()}@1", "q", "c", keep)
         await agents.get("some-session-id", None, "c", keep)
         await agents.sweep()
-        assert agents.labels() == ["Desktop · c", "Desktop · q"]
+        assert agents.labels() == ["c", "q"]
     asyncio.run(go())
 
 

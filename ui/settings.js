@@ -1084,6 +1084,9 @@ function renderActions() {
     (mod && mod.installed) ? 'Open Claude Code windows pick a new version up after /reload-plugins.' : '';
   _renderResult(document.getElementById('act-mod-result'), _actionResults.install_mod || _actionResults.reinstall_mod);
 
+  // ── Voitta Browser ──
+  _renderBrowser(s.browser || null, busy);
+
   // ── tools ──
   var tsum = document.getElementById('act-tools-summary');
   var tr = _actionResults.reset_tool_gate;
@@ -1094,6 +1097,38 @@ function renderActions() {
   crows.appendChild(_actRow(s.codex_mcp ? 'ok' : 'off', 'Codex', s.codex_mcp
     ? ['uses Voitta\'s MCP proxy (', {code: '~/.codex/config.toml'}, ')']
     : ['does not use Voitta\'s MCP proxy (', {code: '~/.codex/config.toml'}, '); set up by hand if wanted']));
+}
+
+// Voitta Browser (state from mcpproxy/browser_setup.py: code, message, can_install, can_remove, folder,
+// ships, chrome). Only "ready" is done; "error" means the state itself couldn't be read.
+function _renderBrowser(b, busy) {
+  var rows = document.getElementById('act-browser-rows');
+  if (!rows) return;
+  rows.textContent = '';
+  var installing = busy.indexOf('browser_install') >= 0, removing = busy.indexOf('browser_remove') >= 0;
+  if (!b) {
+    rows.appendChild(_actRow('off', 'Voitta Browser', ['checking…']));
+  } else {
+    var mark = b.code === 'ready' ? 'ok' : (b.code === 'error' || b.code === 'source' ? 'bad' : 'todo');
+    rows.appendChild(_actRow(mark, 'Voitta Browser', [b.message || b.code]));
+    if (b.ships) rows.appendChild(_actRow('off', 'Extension', ['this app ships build ' + b.ships]));
+    (b.chrome || []).forEach(function(c) {
+      rows.appendChild(_actRow('ok', 'Chrome', ['connected: ' + [c.label, c.browser, c.build && 'build ' + c.build]
+        .filter(Boolean).join(' · ')]));
+    });
+  }
+  var ib = document.getElementById('act-browser-install'), rb = document.getElementById('act-browser-remove');
+  ib.disabled = installing || removing || !(b && b.can_install);
+  ib.textContent = installing ? 'Installing…' : 'Install';
+  rb.disabled = installing || removing || !(b && b.can_remove);
+  rb.textContent = removing ? 'Removing…' : 'Remove';
+  document.getElementById('act-browser-folder').textContent = (b && b.folder) || '';
+  document.getElementById('act-browser-steps').style.display = b && b.code === 'ready' ? 'none' : '';
+  var sum = document.getElementById('act-browser-summary');
+  sum.className = 'act-summary' + (b && b.code === 'ready' ? ' ok' : '');
+  sum.textContent = b && b.code === 'ready' ? 'Ready' : '';
+  var r = _actionResults.browser_install || _actionResults.browser_remove || _actionResults.browser_copy_folder;
+  _renderResult(document.getElementById('act-browser-result'), r);
 }
 
 // ── Info tab rendering ────────────────────────────────────────────────────

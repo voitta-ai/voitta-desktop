@@ -7,7 +7,7 @@
 [tool.briefcase]
 project_name = "Voitta Desktop"
 bundle = "ai.voitta"
-version = "0.2.0"
+version = "0.2.3"
 url = "https://voitta.ai"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -57,6 +57,10 @@ sources = [
     "proxy",
     "ui",
     "images",
+    # The Voitta Browser extension zip and latest.json that Install unpacks
+    # (mcpproxy/browser_setup.py reads them from <app>/vendor/voitta-browser).
+    # Without it the app has nothing to install; scripts/check_bundle.py checks it.
+    "vendor",
 ]
 
 # Run-time Python deps shipped INSIDE the .app bundle.
@@ -71,7 +75,7 @@ requires = [
     # in vendor/voitta-browser/, put there by scripts/vendor_voitta_browser.sh,
     # which also rewrites this line. Its core needs nothing else; the wheel's
     # [mcp] extra is not installed (fastmcp brings its own, older mcp).
-    "./vendor/voitta-browser/voitta_browser-0.1.0.89-py3-none-any.whl",
+    "./vendor/voitta-browser/voitta_browser-0.1.0.92-py3-none-any.whl",
 
     # macOS native UI bindings
     "pyobjc-framework-Cocoa>=10.0",

@@ -1,6 +1,6 @@
 """What the Voitta Browser… window shows and does: the state of Voitta Browser on this Mac, Install and Remove.
 
-No AppKit here (ui/browser_window.py draws it), so all of it is tested directly. Every state is one of the states
+No AppKit here (Settings → Actions draws it: ui/actions.py, ui/settings.js), so all of it is tested directly. Every state is one of the states
 below, with a message that says what to do; nothing is repaired without the person pressing a button.
 
   source       Voitta Desktop runs from source: Chrome cannot start it as the host
