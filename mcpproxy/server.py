@@ -23,6 +23,7 @@ from fastmcp.utilities.types import Image
 from optimizers.image import vt_object_store
 from .resilient import ResilientFastMCPProxy, VoittaStatefulProxyClient
 from .cancel import install as install_cancel_forwarding
+from .encodable import EncodableOutput
 
 logger = logging.getLogger("voitta-desktop.mcp")
 
@@ -808,7 +809,9 @@ def build_mcp_proxy(app_ref, port: int):
     main_server = FastMCPServer(
         "voitta-desktop",
         instructions="",  # refreshed per-session below
-        middleware=[gate],
+        # EncodableOutput first, so it sees the final result of every call: nothing a backend returns can make an
+        # answer impossible to send (mcpproxy/encodable.py).
+        middleware=[EncodableOutput(), gate],
     )
     # Disable tools/list_changed notifications — they cause Claude Code
     # to re-fetch tools on every backend mount and settings poll,
