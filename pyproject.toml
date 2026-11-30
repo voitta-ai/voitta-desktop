@@ -66,6 +66,13 @@ requires = [
     # wheel under wheels/. build_app.sh rebuilds it on first run.
     "./wheels/rumps-0.4.0-py3-none-any.whl",
 
+    # Voitta Browser (its native host, which Chrome starts as `Voitta Desktop
+    # --browser-host`, and the tools mcpproxy/browser.py serves): the release
+    # in vendor/voitta-browser/, put there by scripts/vendor_voitta_browser.sh,
+    # which also rewrites this line. Its core needs nothing else; the wheel's
+    # [mcp] extra is not installed (fastmcp brings its own, older mcp).
+    "./vendor/voitta-browser/voitta_browser-0.1.0.89-py3-none-any.whl",
+
     # macOS native UI bindings
     "pyobjc-framework-Cocoa>=10.0",
     "pyobjc-framework-WebKit>=10.0",

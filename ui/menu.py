@@ -53,6 +53,7 @@ from ui.menu_builder import MenuBuilderMixin
 from ui.mcp_health_badge import describe, style_alert_item, style_status_button
 from ui.mcp_lifecycle import MCPLifecycleMixin, OAUTH_REDIRECT_PORT
 from ui.session_explorer import SessionExplorerMixin
+from ui.browser_window import BrowserWindowMixin
 from ui.actions import ActionsMixin
 from ui.settings_window import SettingsWindowMixin
 from ui.stored_conversations import StoredConversationsMixin
@@ -68,7 +69,7 @@ ICON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # ── Main App ─────────────────────────────────────────────────────────────────
 
 class VoittaDesktopApp(
-    AuthFlowsMixin, MCPLifecycleMixin, SessionExplorerMixin, MenuBuilderMixin,
+    AuthFlowsMixin, MCPLifecycleMixin, SessionExplorerMixin, BrowserWindowMixin, MenuBuilderMixin,
     SettingsWindowMixin, StoredConversationsMixin, ActionsMixin, rumps.App, AppBase,
 ):
     """The macOS menu bar driver.

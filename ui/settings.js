@@ -160,15 +160,26 @@ function _renderMcpCard(s, i) {
   kindRow.className = 'field';
   const kindLabel = document.createElement('label'); kindLabel.textContent = 'Kind';
   const kindSel = document.createElement('select');
-  ['http', 'subprocess'].forEach(k => {
+  [['http', 'HTTP'], ['subprocess', 'Subprocess'], ['voitta_browser', 'Voitta Browser (built in)']].forEach(([k, label]) => {
     const opt = document.createElement('option');
-    opt.value = k; opt.textContent = k === 'http' ? 'HTTP' : 'Subprocess';
+    opt.value = k; opt.textContent = label;
     if ((s.kind || 'http') === k) opt.selected = true;
     kindSel.appendChild(opt);
   });
   kindSel.onchange = () => { s.kind = kindSel.value; renderMcpServers(); };
   kindRow.appendChild(kindLabel); kindRow.appendChild(kindSel);
   card.appendChild(kindRow);
+
+  if (s.kind === 'voitta_browser') {
+    // Served by this app (mcpproxy/browser.py): no URL, process or auth. One such entry at most.
+    const note = document.createElement('div');
+    note.className = 'field';
+    note.innerHTML = '<label></label><span style="color:var(--text-secondary);">Served by Voitta Desktop itself: ' +
+      'your Chrome through the Voitta Browser extension, each Claude Code window its own agent with its own tabs.</span>';
+    card.appendChild(note);
+    card.appendChild(_mcpCardActions(s, i));
+    return card;
+  }
 
   if ((s.kind || 'http') === 'http') {
     card.appendChild(_field('URL', _textInput(s, 'url', 'https://...')));
@@ -273,8 +284,12 @@ function _renderMcpCard(s, i) {
   _renderAuthFields(card, s);
 
   _renderMcpControls(card, s);
+  card.appendChild(_mcpCardActions(s, i));
+  return card;
+}
 
-  // Delete (two-stage: first click arms, second click within 3s deletes)
+// Delete (two-stage: first click arms, second click within 3s deletes)
+function _mcpCardActions(s, i) {
   const footer = document.createElement('div');
   footer.className = 'card-footer';
   const del = document.createElement('button');
@@ -282,9 +297,7 @@ function _renderMcpCard(s, i) {
   del.textContent = _pendingMcpDeletes.has(i) ? 'Click again to confirm' : 'Delete';
   del.onclick = () => deleteMcpServer(i);
   footer.appendChild(del);
-  card.appendChild(footer);
-
-  return card;
+  return footer;
 }
 
 // ── Subprocess server controls (start/stop/restart + logs) ─────────────────

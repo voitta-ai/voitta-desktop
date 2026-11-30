@@ -140,6 +140,7 @@ class MenuBuilderMixin:
         # ── Bottom ───────────────────────────────────────────────────────────
         menu_list.append(rumps.MenuItem("About Voitta Desktop", callback=self.show_about))
         menu_list.append(rumps.MenuItem("Settings", callback=self.show_settings))
+        menu_list.append(rumps.MenuItem("Voitta Browser…", callback=self.show_browser_window))
         menu_list.append(rumps.MenuItem("Help", callback=self.show_help))
         menu_list.append(rumps.MenuItem("Quit", callback=self._quit))
 

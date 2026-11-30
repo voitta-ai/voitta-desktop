@@ -818,6 +818,16 @@ def build_mcp_proxy(app_ref, port: int):
     # Mount every server. Each entry produces one ResilientFastMCPProxy with
     # a factory derived from its auth.type. Empty-prefix entries are skipped
     # with a warning — the prefix is the tool-name namespace and required.
+    # Voitta Browser built in (mcpproxy/browser.py): an entry of kind "voitta_browser", served by this process. At
+    # most one: two would serve the same browser under two prefixes, so neither is mounted and the log says why.
+    from . import browser as _browser
+    browser_entries = [s for s in mcp_servers if s.get("kind") == _browser.KIND]
+    mcp_servers = [s for s in mcp_servers if s.get("kind") != _browser.KIND]
+    if len(browser_entries) > 1:
+        logger.error("mcp_server: %d Voitta Browser entries (%s); none mounted: delete all but one in Settings",
+                     len(browser_entries), ", ".join(s.get("name") or "?" for s in browser_entries))
+        browser_entries = []
+
     proxies: list[tuple[str, str, ResilientFastMCPProxy]] = []
     for server in mcp_servers:
         prefix = (server.get("prefix") or "").strip()
@@ -844,12 +854,26 @@ def build_mcp_proxy(app_ref, port: int):
         display_url = url or _stdio_display_url(server)
         proxies.append((server.get("name") or prefix, display_url, proxy))
 
+    # ── Built-in tools ──────────────────────────────────────────────
+
+    for entry in browser_entries:
+        prefix = (entry.get("prefix") or "").strip()
+        if not prefix:
+            logger.error("mcp_server %r not mounted: empty prefix", entry.get("name"))
+            continue
+        agents = _browser.Agents(app=_browser.this_app())
+        backend = _browser.BuiltinBrowser(entry, app_ref, agents)
+        backend.mount(main_server)
+        app_ref._browser_agents = agents
+        proxies.append((entry.get("name") or prefix, "built in", backend))
+        if backend._last_refresh_error:
+            logger.error("voitta browser: %s", backend._last_refresh_error)
+        logger.info("voitta browser built in: %d tools under %s_", backend.peek_cached(), prefix)
+
     # Expose proxies for the menu's "Refresh LLM Tools" popup. URLs are
     # display-only — if the user edits a URL via Settings later, they need
     # to restart for the running proxy to reflect it.
     app_ref._mcp_backends = proxies
-
-    # ── Built-in tools ──────────────────────────────────────────────
 
     @main_server.tool()
     def get_vt_object(hash: str) -> Image | str:
