@@ -6,9 +6,10 @@
 #
 #   ./scripts/build_app.sh                 # standalone build (~2-4 min)
 #   ./scripts/build_app.sh --clean         # nuke build/ dist/ wheels/ first
-#   ./scripts/build_app.sh --bump          # bump the version's last number first
-#   ./scripts/build_app.sh --package       # also produce a .dmg in dist/ (ad-hoc);
-#                                          # always bumps: every DMG has its own version
+#   ./scripts/build_app.sh --package       # also produce a .dmg in dist/ (ad-hoc)
+#
+# Every build bumps the version's last number first (0.2.0b6 → 0.2.0b7),
+# so no two builds share a version. --bump is accepted but no longer needed.
 #
 # Code-sign + notarise (one-command frictionless distribution):
 #
@@ -84,12 +85,13 @@ done
 # ---------------------------------------------------------------------------
 # Version bump + stamp
 #
-# Every --package build gets its own version: two DMGs never share one.
+# EVERY build gets its own version, with or without --package: two builds
+# never share one, so the version in Settings always tells them apart.
 # The trailing number goes up (0.2.0b3 → 0.2.0b4, 0.2.1 → 0.2.2), skipping
-# any version already tagged. If the build fails, the old version is put
-# back, so a retry doesn't burn a number. On success the bump is left in
-# pyproject.toml (and _version.py) for the next commit; release.yml
-# publishes that version when it reaches master.
+# any version already tagged (here or on origin). If the build fails, the
+# old version is put back, so a retry doesn't burn a number. On success the
+# bump is left in pyproject.toml (and _version.py) for the next commit;
+# release.yml publishes that version when it reaches master.
 # ---------------------------------------------------------------------------
 read_version() {
   "$VENV/bin/python" - <<'PYEOF'
@@ -110,7 +112,7 @@ print(f"{m.group(1)}{int(m.group(2)) + 1}")
 PYEOF
 }
 
-[ "$PACKAGE" -eq 1 ] && BUMP=1
+BUMP=1  # always; --bump is still accepted and changes nothing
 BUMPED_FROM=""
 restore_version() {
   local status=$?
@@ -124,6 +126,8 @@ restore_version() {
 trap restore_version EXIT
 
 if [ "$BUMP" -eq 1 ]; then
+  # Versions CI already released are tagged on origin; best effort when offline.
+  git fetch -q --tags origin 2>/dev/null || true
   CURRENT_VER=$(read_version)
   NEW_VER=$(next_version "$CURRENT_VER")
   while [ -n "$(git tag -l "v$NEW_VER")" ]; do
