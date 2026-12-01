@@ -2,10 +2,152 @@
 
 macOS menu bar app that fuses two proxies into a single application:
 
-- **LLM Proxy** (port 18900) — intercepts Claude API calls, tracks conversations, optimizes context to save tokens
-- **MCP Auth Proxy** (port 18765) — unified FastMCP endpoint that aggregates RAG, Google Workspace, and Jira backends with automatic OAuth2 token injection
+- **LLM Proxy** (port 18900) — intercepts Claude API calls, routes each Claude Code window to a model account, tracks conversations, optimizes context
+- **MCP Auth Proxy** (port 18765) — unified FastMCP endpoint that aggregates RAG, Google Workspace, Jira and other MCP servers with automatic OAuth2 token injection, plus a built-in browser
 
-The dog in your menu bar shows token savings and active conversation count. Click it for auth status on top, live conversation details below.
+The dog in your menu bar shows the active conversation count. Click it for auth status on top, live conversation details below.
+
+## Contents
+
+- [Features](#features)
+  - [A model account per window](#a-model-account-per-window)
+  - [See what Claude Code sends](#see-what-claude-code-sends)
+  - [Stored conversations](#stored-conversations)
+  - [One MCP endpoint for your tools](#one-mcp-endpoint-for-your-tools)
+  - [A browser for each window](#a-browser-for-each-window)
+  - [Context optimizer](#context-optimizer)
+- [Setup](#setup)
+  - [1. Install](#1-install)
+  - [2. Configure Claude Code](#2-configure-claude-code)
+  - [3. Authenticate providers](#3-authenticate-providers)
+  - [4. LLM accounts (optional)](#4-llm-accounts-optional)
+  - [5. Voitta Browser (optional)](#5-voitta-browser-optional)
+- [Ports](#ports)
+- [What you see in the menu bar](#what-you-see-in-the-menu-bar)
+- [Config storage](#config-storage)
+- [MCP subprocess dependencies](#mcp-subprocess-dependencies)
+- [License](#license)
+
+## Features
+
+Use Voitta Desktop to run Claude Code windows on different model accounts, to
+see and keep what they send, and to give each window its own tools and browser
+tabs.
+
+### A model account per window
+
+By default Claude Code's requests go to Anthropic with Claude Code's own
+login (**As is**). Voitta Desktop can answer them from other accounts:
+
+- Claude and ChatGPT subscriptions (browser login, or a link + code for
+  someone else's account) and API-key providers (DeepSeek, Mistral, OpenAI,
+  Venice, any Anthropic- or OpenAI-compatible endpoint). Non-Anthropic
+  providers are translated to and from the Anthropic Messages API.
+- Each window picks its own account with `/llm`. The others use the default.
+- Claude Code's background (Haiku) requests can go to another account.
+- When a provider refuses a request for holding too many images and names its
+  limit, Voitta Desktop trims to that limit, sends the request again once and
+  remembers the limit.
+- Requests still pass every optimizer first. There is no fallback: a failing
+  account returns its error to Claude Code.
+
+Setup: [LLM accounts](#4-llm-accounts-optional). See `llmgw/__init__.py`.
+
+### See what Claude Code sends
+
+- The menu lists live conversations with token totals and cache percentage.
+  Click one for per-turn charts of messages, tool calls and results, bash
+  output, images and thinking, with what the optimizer removed marked.
+- A cache simulator estimates each turn's prompt-cache hit ratio and shows
+  where a request first differs from the previous one. These are estimates,
+  not billed numbers.
+- Request logs go to `~/.voitta-desktop/logs/`. Each distinct system prompt is
+  kept whole as `system_<hash>.json`. See [Config storage](#config-storage)
+  for how long each file lasts.
+
+### Stored conversations
+
+The `/llm` mod, which [Configure Claude](#2-configure-claude-code) installs,
+adds `/voitta-store`: Voitta Desktop copies the window's whole conversation
+(Claude Code's transcript including compacted turns, its subagents, its system
+prompt and tool definitions, and which account and model answered each
+request) to `~/.voitta-desktop/conversations/<session id>/` (the transcript
+files byte for byte, plus `meta.json` and the routing record). A one-second
+toast confirms it; storing again replaces that window's copy with the newer
+one.
+
+**Stored conversations…** in the menu bar (with the count) opens a window to
+browse them: search titles, projects and models; sort; filter by project. A
+conversation shows its whole history, compacted turns included, with each
+answer's model and, where Voitta's routing record identifies it, which account
+and model actually answered. The Models & routing tab lists what was asked
+for, what answered and every routed request. Export as Markdown, one JSON file
+with everything, or Claude Code's own `.jsonl` (several at once → a `.zip`);
+Reveal in Finder; Delete removes Voitta's copy only, never Claude Code's files.
+
+### One MCP endpoint for your tools
+
+- One MCP server for voitta.ai RAG, Google Workspace, Jira and other HTTP or
+  stdio MCP servers, with credentials injected and OAuth tokens refreshed.
+- A backend that is down doesn't break tool listing. An expired upstream
+  session reconnects on the next call, without replaying the failed one, and a
+  client's cancel is forwarded to the backend.
+- The tool gate picks which tools each client sees. By default Claude Code
+  gets a popup for this; Codex does not.
+- Google and Microsoft sign-in use your own OAuth app registrations. Adding or
+  removing a backend needs a restart. Some backends have
+  [dependencies](#mcp-subprocess-dependencies).
+
+With **Suppress popup for Claude Code** on, the mod's `/mcp` hook first shows
+Voitta's tool popup for **that window only**; the answer applies to the window
+at once (no reconnect) and lasts until it closes or Voitta restarts, while other
+windows keep the saved selection. It needs Voitta's header script
+(`~/.voitta-desktop/bin/claude-window-header`) on the user-level `voitta` MCP
+entry, which Settings → Actions → **Configure Claude** adds with `claude mcp`;
+it applies to windows opened after that. Windows without the mod are
+unchanged.
+
+### A browser for each window
+
+Voitta Browser is built in. Each Claude Code window is its own agent in your
+Chrome, with its own control, tabs and tab group (`Voitta · <project folder>`),
+and gets Voitta Browser's `browser_*` tools: page snapshots, clicking, filling
+fields, screenshots, reading long lists, typing a stored secret and more. No
+separate MCP server process runs. The Chrome extension uses Chrome's
+`debugger` permission and works in the profile you load it into, with that
+profile's logins.
+
+Setup: [Voitta Browser](#5-voitta-browser-optional).
+
+### Context optimizer
+
+On by default. It rewrites older content in the requests sent to the model;
+Claude Code's own transcript is untouched.
+
+- Old tool results, large old tool-call arguments and old images become
+  references that the model can fetch back with `get_vt_object` until Voitta
+  Desktop restarts. File reads, writes and edits keep their text. Old thinking
+  blocks are dropped. The last 5 turns you typed are left alone (set per
+  optimizer in Settings).
+- Inside one long agent run, tool results older than the latest round-trips
+  are replaced too.
+- Bash output has ANSI codes stripped and whitespace trimmed.
+
+Fewer tokens don't guarantee a lower bill: removing older content changes the
+cached prompt prefix, so later requests can pay for extra cache writes. In the
+measurements so far ([issue #5](https://github.com/voitta-ai/voitta-desktop/issues/5)),
+turning the optimizer on cost more, not less:
+
+- A replay of 12 recorded sessions (2026-11-13), on the optimizer code of that
+  date: input-side cost 34.2% higher with the optimizer on.
+- A live 8-prompt task (2026-12-01, 5 runs each way), on the same optimizer
+  code as v0.2.7: a run cost 2.7 times as much, $0.50 against $0.18 by Claude
+  Code's estimate.
+
+Neither covers the trimming inside long agent runs. The savings figure in
+Settings → Info prices removed tokens at the cache-read rate and doesn't count
+the extra writes. To turn the optimizer off, untick **Optimize context** in
+the menu or in Settings.
 
 ## Setup
 
@@ -75,8 +217,9 @@ instead.
 
 This is user-wide: while it is set, every Claude Code session in every project
 goes through Voitta, and what those sessions send is kept under
-`~/.voitta-desktop/` (request logs and removed tool results) until Voitta
-Desktop next starts.
+`~/.voitta-desktop/`. Request logs and removed tool results last until Voitta
+Desktop next starts. System prompts and tool definitions last longer: see
+[Config storage](#config-storage).
 
 Claude Code's own credentials (a subscription login, a gateway token or an API
 key) travel with each request and are passed upstream unchanged, so there is
@@ -112,46 +255,29 @@ After launching Voitta Desktop:
 
 Tokens refresh automatically in the background. Click a connected provider again to sign out.
 
-### 6. LLM accounts (optional)
+### 4. LLM accounts (optional)
 
-By default Claude Code's requests go to Anthropic with Claude Code's own
-login (**As is**). Settings → **LLMs** adds other accounts — Claude and
-ChatGPT subscriptions (browser login, or a link + code for someone else's
-account) and API-key providers (DeepSeek, Mistral, OpenAI, any
-Anthropic- or OpenAI-compatible endpoint) — and sets the **default**. The
-menu bar's **LLM ▸** submenu switches the default too.
+Settings → **LLMs** adds accounts and sets the **default**; the menu bar's
+**LLM ▸** submenu switches the default too. To pick an account per window,
+install the `/llm` mod (Claude Code 2.1.287+) with Settings → Actions →
+**Configure Claude**. Accounts live in `~/.voitta-desktop/llm/` (mode 0600).
+See [A model account per window](#a-model-account-per-window).
 
-Each Claude Code window can pick its own account with `/llm`, a Claude Code
-mod (Claude Code 2.1.287+) installed with Settings → Actions → Configure Claude.
-Requests still pass every optimizer first; non-Anthropic providers are
-translated to and from the Anthropic Messages API. There is no fallback: a
-failing account returns its error to Claude Code. Accounts live in
-`~/.voitta-desktop/llm/` (mode 0600). See `llmgw/__init__.py`.
+### 5. Voitta Browser (optional)
 
-The same mod adds `/voitta-store`: Voitta Desktop copies the window's whole
-conversation (Claude Code's transcript including compacted turns, its
-subagents, and which account and model answered each request) to
-`~/.voitta-desktop/conversations/<session id>/` (the transcript files byte for
-byte, plus `meta.json` and the routing record). A one-second toast confirms
-it; storing again replaces that window's copy with the newer one.
+Needs Chrome 125 or later and the packaged app, not a source run.
 
-With **Suppress popup for Claude Code** on, the mod's `/mcp` hook first shows
-Voitta's tool popup for **that window only**; the answer applies to the window
-at once (no reconnect) and lasts until it closes or Voitta restarts, while other
-windows keep the saved selection. It needs Voitta's header script
-(`~/.voitta-desktop/bin/claude-window-header`) on the user-level `voitta` MCP
-entry, which Settings → Actions → **Configure Claude** adds with `claude mcp`;
-it applies to windows opened after that. Windows without the mod are
-unchanged.
+1. Open the dog menu → **Voitta Browser…** and press **Install**. It puts the
+   extension's files in a folder, registers Voitta Desktop as the extension's
+   native host and adds a **Voitta Browser** MCP server.
+2. Restart Voitta Desktop so that it serves the new MCP server.
+3. In Chrome, open `chrome://extensions`, switch on **Developer mode**, press
+   **Load unpacked** and choose the folder that the Voitta Browser window shows
+   (Cmd+Shift+G, then paste).
 
-**Stored conversations…** in the menu bar (with the count) opens a window to
-browse them: search titles, projects and models; sort; filter by project. A
-conversation shows its whole history, compacted turns included, with each
-answer's model and, where Voitta's routing record identifies it, which account
-and model actually answered. The Models & routing tab lists what was asked
-for, what answered and every routed request. Export as Markdown, one JSON file
-with everything, or Claude Code's own `.jsonl` (several at once → a `.zip`);
-Reveal in Finder; Delete removes Voitta's copy only, never Claude Code's files.
+If the kvm.voitta.ai install of Voitta Browser already owns this Mac, remove
+it first with `voitta-browser uninstall`. **Remove** in the same window undoes
+the setup; remove the extension itself in `chrome://extensions`.
 
 ## Ports
 
@@ -169,12 +295,14 @@ variables only seed a fresh config.
 ## What you see in the menu bar
 
 ```
-$2.15 3 🐕
+3 🐕
 ```
 
-- Green dollar amount = cumulative token savings from context optimization
-- Number = active conversations
+- Number = active conversations (hidden when there are none, dimmed while the
+  LLM proxy isn't running)
 - Dog = it's running
+
+The optimizer's savings estimate is in Settings → Info.
 
 Click the dog to expand:
 
@@ -209,8 +337,8 @@ Everything lives under `~/.voitta-desktop/` (set `VOITTA_DESKTOP_HOME` to
 move it):
 
 - `apps.json` — OAuth apps, MCP servers, Jira credentials, proxy ports
-- `logs/` — `desktop.log`, request JSONL, per-conversation dumps, MCP subprocess logs
-- `llm/` — LLM accounts and credentials, `/llm` window picks, open invites (mode 0600)
+- `logs/` — `desktop.log`, request JSONL, per-conversation dumps, `system_<hash>.json` system prompts, MCP subprocess logs
+- `llm/` — LLM accounts and credentials, `/llm` window picks, open invites (mode 0600), and `context/`, each window's system prompts and tool definitions
 - `conversations/` — conversations stored with `/voitta-store`, one folder each (mode 0600; never purged)
 - `state/objects.db` — Removed tool results, images and calls, retrievable via `get_vt_object`
 - `cache/tools/` — Cached MCP tool listings (resilience)
@@ -218,7 +346,9 @@ move it):
 
 Every restart deletes the previous runs' conversations: the request JSONL,
 the per-conversation and rejected-request dumps, and the object store.
-Claude Code's own transcripts are untouched.
+Claude Code's own transcripts are untouched. A restart does not delete the
+`system_<hash>.json` files. In `llm/context/`, a window's folder is removed at
+a start only after 30 days with no new system prompt or tool list.
 
 On first run, Voitta Desktop picks up config from the older
 `~/.voitta_desktop/`, `~/.voitta_desktop_cache/` and `~/.voitta_auth/`
