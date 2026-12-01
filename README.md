@@ -334,7 +334,7 @@ Click a conversation to see a token usage chart. Click "Open conversation detail
 ## Config storage
 
 Everything lives under `~/.voitta-desktop/` (set `VOITTA_DESKTOP_HOME` to
-move it):
+move it, with the exception below):
 
 - `apps.json` — OAuth apps, MCP servers, Jira credentials, proxy ports
 - `logs/` — `desktop.log`, request JSONL, per-conversation dumps, `system_<hash>.json` system prompts, MCP subprocess logs
@@ -343,6 +343,12 @@ move it):
 - `state/objects.db` — Removed tool results, images and calls, retrievable via `get_vt_object`
 - `cache/tools/` — Cached MCP tool listings (resilience)
 - `jira.env` — Auto-generated for the mcp-atlassian subprocess
+
+The exception: the per-conversation dumps (`conv_*.json`), the rejected-request
+dumps (`fail_*.json`) and the MCP subprocess logs (`mcp-<id>.log`) are always
+written to `~/.voitta-desktop/logs/`, whatever `VOITTA_DESKTOP_HOME` is. The
+deletion described next looks only in the `logs/` of the home it runs with, so
+with `VOITTA_DESKTOP_HOME` set those dumps stay until a restart without it.
 
 Every restart deletes the previous runs' conversations: the request JSONL,
 the per-conversation and rejected-request dumps, and the object store.
