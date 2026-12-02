@@ -160,8 +160,11 @@ def _sleeper(tag: str) -> subprocess.Popen:
 
 
 def test_an_orphan_of_ours_is_stopped_by_its_pid_record(tmp_home):
-    proc = _sleeper("ours")
-    argv = [sys.executable, "-c", "import time; time.sleep(120)  # ours"]
+    # Longer than 80 columns on every machine: ps cuts at 80 unless told not to (-ww), and a cut line never matched
+    # its record (it passed locally and failed on CI's deep venv path).
+    tag = "ours " + "x" * 100
+    proc = _sleeper(tag)
+    argv = [sys.executable, "-c", f"import time; time.sleep(120)  # {tag}"]
     mcp_lifecycle._write_pid_record("jira", proc.pid, argv)
     mcp_lifecycle._stop_recorded_orphan("jira", "Jira")
     assert proc.wait(timeout=10) is not None

@@ -86,9 +86,12 @@ def _pid_record(server_id: str) -> Path:
 
 
 def _command_line(pid: int) -> str | None:
-    """The command line of a running process (POSIX ps), or None if it is not running."""
+    """The full command line of a running process (POSIX ps), or None if it is not running.
+
+    -ww: without it, ps cuts its output to 80 columns when it is not writing to a terminal (procps on Linux), and a
+    long command line (a deep venv path) would never match its record (CI, 2026-12-02)."""
     try:
-        out = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
@@ -109,7 +112,7 @@ def _stop_recorded_orphan(server_id: str, name: str) -> None:
         return
     pid, argv = data.get("pid"), data.get("argv") or []
     running = _command_line(pid) if isinstance(pid, int) and pid > 0 else None
-    if running and argv and " ".join(argv) in running:
+    if running and argv and running == " ".join(argv):          # ps shows argv joined by spaces
         logger.warning("stopping %s left running by an earlier run (pid %d)", name, pid)
         try:
             os.kill(pid, signal.SIGTERM)                       # the launch then waits for the port
