@@ -7,7 +7,7 @@
 [tool.briefcase]
 project_name = "Voitta Desktop"
 bundle = "ai.voitta"
-version = "0.2.7"
+version = "0.2.9"
 url = "https://voitta.ai"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -49,6 +49,10 @@ sources = [
     "paths.py",
     "runtime.py",
     "lifecycle.py",
+    "ports.py",
+    "mcp_lifecycle.py",
+    "claude_setup.py",
+    "headless.py",
     "auth",
     "llmgw",
     "mcpproxy",

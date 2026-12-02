@@ -1,6 +1,6 @@
 # Voitta Desktop
 
-macOS menu bar app that fuses two proxies into a single application:
+macOS menu bar app (and, on Linux, a terminal or headless app) that fuses two proxies into a single application:
 
 - **LLM Proxy** (port 18900) — intercepts Claude API calls, tracks conversations, optimizes context to save tokens
 - **MCP Auth Proxy** (port 18765) — unified FastMCP endpoint that aggregates RAG, Google Workspace, and Jira backends with automatic OAuth2 token injection
@@ -166,6 +166,13 @@ Reveal in Finder; Delete removes Voitta's copy only, never Claude Code's files.
 Saved in `~/.voitta-desktop/apps.json` and editable in Settings. The
 variables only seed a fresh config.
 
+A port is never swapped for another one: Claude Code's settings and MCP entry
+name these ports. If the LLM or MCP proxy port is in use (usually by another
+copy of Voitta Desktop), the app says so and quits (exit code 2 from the
+terminal); quit the other copy, or set a different port. A local MCP server
+whose port someone else holds is not started, and Settings shows why; the
+app only ever stops a process it launched itself.
+
 ## What you see in the menu bar
 
 ```
@@ -231,7 +238,52 @@ The MCP auth proxy launches two optional subprocesses. These are only needed if 
 - **Google Workspace**: expects `google_workspace_mcp` at `~/DEVEL/google_workspace_mcp` (configurable via `GOOGLE_MCP_DIR`)
 - **Jira**: uses `mcp-atlassian` via `uvx` (install with `uv tool install mcp-atlassian`)
 
-If a subprocess directory doesn't exist, that backend is silently skipped.
+If a subprocess directory doesn't exist, that backend is not started, and the
+log says why.
+
+## Linux
+
+Voitta Desktop runs on Linux from a source checkout, with the same proxies and
+LLM accounts as on macOS. There is no menu bar and no Settings window: settings
+live in `~/.voitta-desktop/apps.json` (edit it by hand, then restart), and the
+LLM accounts page is a web page at `http://127.0.0.1:18900/_voitta/llm/`.
+
+```bash
+cd voitta-desktop
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt     # the macOS-only packages are skipped
+.venv/bin/python app.py --configure-claude     # Claude Code → this app (once)
+.venv/bin/python app.py                        # the terminal UI
+.venv/bin/python app.py --headless             # or no UI, e.g. as a service
+```
+
+`--configure-claude` does what Settings → Actions → Configure Claude does on
+macOS (the LLM proxy in `~/.claude/settings.json`, the `voitta` MCP entry, the
+`/llm` mod) and prints each step; it needs the `claude` command for the last
+two. In the terminal UI, Ctrl+D does the same, or disconnects.
+
+As a systemd user service:
+
+```ini
+# ~/.config/systemd/user/voitta-desktop.service
+[Service]
+WorkingDirectory=%h/voitta-desktop
+ExecStart=%h/voitta-desktop/.venv/bin/python app.py --headless
+Restart=on-failure
+RestartPreventExitStatus=2      # a busy port: restarting won't help
+
+[Install]
+WantedBy=default.target
+```
+
+Not available on Linux yet:
+
+- **MCP servers that need a sign-in** (auth type `oauth_app`, such as Google
+  Workspace, or the legacy RAG sign-in): the sign-in is a macOS window, so
+  they are not mounted, and the log says so. Bearer, API-key and no-auth
+  servers work, including local ones started with `uv`/`uvx`.
+- **Voitta Browser.**
+- **A package** (`.deb`, AppImage): run from the checkout.
 
 ## License
 

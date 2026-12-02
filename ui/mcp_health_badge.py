@@ -4,43 +4,16 @@ Broken: a red rounded rectangle around the whole status item (the count and
 the dog together), a tooltip saying since when and why, and a red first line
 in the dropdown. Recovered within the last day: a plain line saying when it
 broke and when it came back. Healthy: nothing.
+
+The words come from mcpproxy.health.describe (no AppKit); this module draws them.
 """
 
 from __future__ import annotations
-
-import time
 
 from AppKit import (
     NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSView,
 )
 from Foundation import NSAttributedString, NSInsetRect
-
-RECOVERED_SHOWN_S = 24 * 3600
-
-
-def _hhmm(ts) -> str:
-    return time.strftime("%H:%M", time.localtime(ts)) if ts else "?"
-
-
-def describe(snap: dict | None, now: float | None = None) -> tuple[str | None, str | None, bool]:
-    """(tooltip, dropdown line, is_broken) for a health snapshot."""
-    if not snap:
-        return None, None, False
-    now = time.time() if now is None else now
-    if snap["state"] == "broken":
-        n = snap["failures"]
-        head = f"MCP server failing since {_hhmm(snap['since'])} ({n} failed request{'s' if n != 1 else ''})"
-        error = (snap["last_error"] or "")[:160]
-        note = snap["note"] or "Voitta is rebuilding it; restart Voitta Desktop if it stays red."
-        tooltip = f"{head}.\nLast error: {error}\n{note}\nDetails: ~/.voitta-desktop/logs/desktop.log"
-        tail = "restart Voitta Desktop" if "Restart" in note else "rebuilding…"
-        return tooltip, f"⚠ {head} — {tail}", True
-    rec = snap.get("recovered")
-    if rec and now - rec["at"] < RECOVERED_SHOWN_S:
-        line = f"MCP server failed {_hhmm(rec['since'])}–{_hhmm(rec['at'])}, recovered (see desktop.log)"
-        return None, line, False
-    return None, None, False
-
 
 class VoittaMcpRedFrame(NSView):
     """A red rounded rectangle over the status item; clicks pass through."""

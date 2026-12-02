@@ -11,6 +11,10 @@ most a handful of times per launch, and ``security(1)`` is always present on
 macOS with no dependency to bundle. Every operation degrades to a no-op if
 the Keychain is unavailable, so a locked or absent keychain costs the user a
 re-login and nothing worse.
+
+macOS only, by design: only the menu bar app's sign-in (ui/auth_flows.py)
+uses it, and off macOS the servers that need a sign-in are not mounted at all
+(mcpproxy/server.py, needs_sign_in), so nothing there asks it for a token.
 """
 
 from __future__ import annotations

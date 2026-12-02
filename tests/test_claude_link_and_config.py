@@ -141,9 +141,9 @@ def test_malformed_config_falls_back_to_the_default():
 
 # ── Port drift must not poison the saved original ────────────────────────────
 #
-# Our port is not stable: _resolve_port falls back to an OS-assigned one when
-# the configured port is busy, so the app can arm as :18900 and later as
-# :18901. Connect used to read the older Voitta URL, decide it must be the
+# The port can differ between runs: the person can change llm_proxy.port, and
+# versions before 0.2.9 moved to an OS-assigned port when the configured one was
+# busy, so the app can arm as :18900 and later as :18901. Connect used to read the older Voitta URL, decide it must be the
 # user's own upstream, and file it under VOITTA_ANTHROPIC_BASE_URL. Disconnect
 # then "restored" a Voitta URL for a port nothing listens on — Claude Code kept
 # failing after the app was gone, which is the opposite of disarming.

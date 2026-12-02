@@ -509,7 +509,7 @@ async def show_tool_gate(
         window.makeKeyAndOrderFront_(None)
 
         # Ensure webview gets first responder so first click passes through to JS
-        from ui.menu import _FocusTrigger
+        from ui._native import _FocusTrigger
         trigger = _FocusTrigger.alloc().init()
         trigger.setWindow_field_(window, webview)
         timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(

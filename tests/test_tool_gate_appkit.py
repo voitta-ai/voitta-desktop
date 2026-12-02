@@ -13,13 +13,10 @@ had no reference to it. OK and Cancel both looked dead.
 These tests are skipped off macOS.
 """
 
-import sys
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin", reason="requires the macOS AppKit bridge"
-)
+pytestmark = pytest.mark.macos
 
 AppKit = pytest.importorskip("AppKit")
 Foundation = pytest.importorskip("Foundation")

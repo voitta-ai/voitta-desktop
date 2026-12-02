@@ -182,15 +182,44 @@ class HealthWatcher:
             logger.info("MCP session %s closed by the client", headers["mcp-session-id"][:8])
 
 
+# ---- how it reads to a person (the menu bar draws it: ui/mcp_health_badge.py) ----------------
+
+RECOVERED_SHOWN_S = 24 * 3600
+
+
+
+def describe(snap: dict | None, now: float | None = None) -> tuple[str | None, str | None, bool]:
+    """(tooltip, dropdown line, is_broken) for a health snapshot."""
+    if not snap:
+        return None, None, False
+    now = time.time() if now is None else now
+    if snap["state"] == "broken":
+        n = snap["failures"]
+        head = f"MCP server failing since {_hhmm(snap['since'])} ({n} failed request{'s' if n != 1 else ''})"
+        error = (snap["last_error"] or "")[:160]
+        note = snap["note"] or "Voitta is rebuilding it; restart Voitta Desktop if it stays red."
+        tooltip = f"{head}.\nLast error: {error}\n{note}\nDetails: ~/.voitta-desktop/logs/desktop.log"
+        tail = "restart Voitta Desktop" if "Restart" in note else "rebuilding…"
+        return tooltip, f"⚠ {head} — {tail}", True
+    rec = snap.get("recovered")
+    if rec and now - rec["at"] < RECOVERED_SHOWN_S:
+        line = f"MCP server failed {_hhmm(rec['since'])}–{_hhmm(rec['at'])}, recovered (see desktop.log)"
+        return None, line, False
+    return None, None, False
+
+
 class McpServerHost:
     """Serves the MCP proxy, watches it, and rebuilds it once if it breaks."""
 
-    def __init__(self, app_ref, port: int, build, *, host: str = "127.0.0.1", clock=time.time):
+    def __init__(self, app_ref, port: int, build, *, host: str = "127.0.0.1", clock=time.time, on_started=None):
         self.app_ref = app_ref
         self.port = port
         self.host = host
         self._build = build
         self._clock = clock
+        # Told once how the first start went: on_started(None) when listening, on_started("why") when it could not
+        # start. The app's startup waits for it (app_base.start_background_servers).
+        self._on_started = on_started
         self.health = McpHealth(clock)
         self._server: uvicorn.Server | None = None
         self._rebuild_requested = False
@@ -254,9 +283,13 @@ class McpServerHost:
                             started.cancel()
                 except SystemExit:
                     # uvicorn exits the process when it can't bind; that must
-                    # not take the app's event loop down with it.
+                    # not take the app's event loop down with it. On the first
+                    # start the app's startup is told and stops; on a rebuild
+                    # the server stays broken (red) and says so.
                     self._give_up(f"it could not start on port {self.port} (see the error above)")
                     logger.error("MCP server could not start on port %d", self.port)
+                    if first:
+                        self._started(f"it could not listen on port {self.port}")
                     return
                 except Exception:
                     if not self._rebuild_requested:
@@ -269,11 +302,17 @@ class McpServerHost:
         finally:
             watcher.cancel()
 
+    def _started(self, error: str | None):
+        if self._on_started is not None:
+            report, self._on_started = self._on_started, None
+            report(error)
+
     async def _note_started(self, server: uvicorn.Server, first: bool):
         while not server.started:
             await asyncio.sleep(0.05)
         if first:
             logger.info("MCP server listening on %s", self.url)
+            self._started(None)
         else:
             self.rebuilt_at = self._clock()
             self._rebuilding = False

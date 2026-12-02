@@ -319,7 +319,7 @@ async def test_gate_warns_once_per_hour_per_backend_and_reraises(caplog):
 
 
 def test_menu_text():
-    from ui.mcp_health_badge import describe
+    from mcpproxy.health import describe
     assert describe(None) == (None, None, False)
     healthy = {"state": "healthy", "since": None, "failures": 0, "last_error": None, "note": None,
                "recovered": None, "last_ok": 1.0}
@@ -336,6 +336,7 @@ def test_menu_text():
     assert describe(recovered, now=2000.0 + 25 * 3600) == (None, None, False)
 
 
+@pytest.mark.macos
 def test_red_frame_shows_and_hides_on_a_real_button():
     from AppKit import NSButton
     from Foundation import NSMakeRect

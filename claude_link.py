@@ -180,10 +180,10 @@ def _our_url(our_port: int) -> str:
 def _is_one_of_our_urls(url: str | None) -> bool:
     """True if ``url`` has the shape this module arms with, on ANY port.
 
-    Comparing against the *current* port is not enough. Our port is not
-    stable — ``_resolve_port`` falls back to an OS-assigned one whenever the
-    configured port is busy (a stale instance, a second copy during an
-    upgrade), so the app can arm as :18900 today and :18901 tomorrow.
+    Comparing against the *current* port is not enough. The port can differ
+    between runs: the person can change llm_proxy.port, and versions before
+    0.2.9 moved to an OS-assigned port when the configured one was busy, so a
+    settings.json may still name an old Voitta port.
 
     Without this check, the next arm sees an ANTHROPIC_BASE_URL that isn't
     the current URL, concludes it must be the user's own upstream, and files

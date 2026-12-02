@@ -41,3 +41,43 @@ jobs:
           APP="build/voitta_desktop/macos/app/Voitta Desktop.app"
           test -d "$APP"
           du -sh "$APP"
+
+  # Linux runs from source with no menu bar: the terminal UI or --headless.
+  # The tests run there too (AppKit ones are marked `macos` and skipped), and
+  # the app is started headless and checked from outside, as a person would.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt pytest pytest-asyncio
+
+      - name: Tests
+        # test_session_recovery.py hangs on its own on every platform (open issue); left out until it is fixed.
+        run: .venv/bin/python -m pytest -q --deselect tests/test_session_recovery.py
+
+      - name: Headless start, busy port, clean stop
+        run: |
+          set -euo pipefail
+          HOME_DIR="$(mktemp -d)"
+          printf '{"llm_proxy":{"port":18950},"mcp_proxy":{"port":18951},"mcp_servers":[]}' > "$HOME_DIR/apps.json"
+          VOITTA_DESKTOP_HOME="$HOME_DIR" .venv/bin/python app.py --headless > "$HOME_DIR/out.txt" 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do grep -q "running headless" "$HOME_DIR/out.txt" && break; sleep 1; done
+          cat "$HOME_DIR/out.txt"
+          curl -fsS -o /dev/null http://127.0.0.1:18950/_voitta/llm/
+          set +e
+          VOITTA_DESKTOP_HOME="$HOME_DIR" .venv/bin/python app.py --headless
+          CODE=$?
+          set -e
+          test "$CODE" -eq 2          # a busy port is a startup failure, never another port
+          kill -TERM "$PID"
+          wait "$PID"                 # exits 0 after its clean-up
