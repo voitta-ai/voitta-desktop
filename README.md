@@ -86,7 +86,7 @@ any answer, and Voitta Desktop adds no marker for it in the menu or the viewer.
 What differs by account is what Claude Code receives, and so what its switch
 can do:
 
-| Account | What Claude Code receives | What follows in Claude Code |
+| Account | What Claude Code receives | What follows in Claude Code 2.1.333 |
 |---|---|---|
 | As is, Claude (subscription) | The refusal as the API sent it, category included. | Its switch works: the fallback model's name goes upstream unchanged. |
 | Anthropic-compatible (DeepSeek, other) | The upstream's answer as it is. | If the upstream's refusal carries a category and Claude Code switches, Voitta Desktop replaces every Claude name except Haiku with the account's Main model, so the same model is asked again. The final error names a Claude model that did not answer. |
