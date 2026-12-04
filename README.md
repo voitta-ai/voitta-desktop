@@ -81,17 +81,18 @@ request once more on the same model, with a note that the response was stopped,
 before it switched or gave up.
 
 **What Voitta Desktop does.** It never retries a refusal and never sends one to
-another account. The one request it sends again by itself is a provider's error
-for too many images (above), which is not a refusal. The routing journal, which
-has one line per request (account, model asked, model sent, status), records a
-refused request with status 200 like any answer, and Voitta Desktop adds no
-marker for it in the menu or the viewer. What differs by account is what Claude
-Code receives, and so what its switch can do:
+another account. It sends a request again by itself in two cases, neither a
+refusal: a provider's error for too many images (above), and a 401 on a Claude
+or ChatGPT subscription login, after the token is refreshed. The routing
+journal, which has one line per request (account, model asked, model sent,
+status), records a refused request with status 200 like any answer, and Voitta
+Desktop adds no marker for it in the menu or the viewer. What differs by account
+is what Claude Code receives, and so what its switch can do:
 
 | Account | What Claude Code receives | What follows in Claude Code 2.1.333 |
 |---|---|---|
 | As is, Claude (subscription) | The refusal as the API sent it, category included. | Its switch works: the fallback model's name goes upstream unchanged. |
-| Anthropic-compatible (DeepSeek, other) | The upstream's answer as it is. | If the upstream's refusal carries a category and Claude Code switches, Voitta Desktop replaces every Claude name except Haiku with the account's Main model, so the same model is asked again. The final error names a Claude model that did not answer. |
+| Anthropic-compatible (DeepSeek, other) | The upstream's answer as it is. | If the upstream's refusal carries a category and Claude Code switches, Voitta Desktop replaces the Claude name with the account's Main model (Background model for Haiku names), so the same model is asked again. The final error names a Claude model that did not answer. |
 | OpenAI-compatible (Mistral, OpenAI, Venice, other) | A `content_filter` finish becomes a refusal with no category. Nothing else counts as one. | No switch: with no category, Claude Code ended the turn with an error that names the Claude model it asked for, not the one that answered. |
 | ChatGPT (subscription) | An empty answer that ended normally. A refusal item, or an incomplete response with reason `content_filter`, is not translated. | Not tested. |
 
@@ -297,9 +298,10 @@ goes through Voitta, and what those sessions send is kept under
 Desktop next starts. System prompts and tool definitions last longer: see
 [Config storage](#config-storage).
 
-Claude Code's own credentials (a subscription login, a gateway token or an API
-key) travel with each request and are passed upstream unchanged, so there is
-no API key to enter in Voitta Desktop.
+With **As is**, Claude Code's own credentials (a subscription login, a gateway
+token or an API key) travel with each request and are passed upstream
+unchanged, so there is no API key to enter in Voitta Desktop. Other accounts
+bring their own: see [LLM accounts](#4-llm-accounts-optional).
 
 The MCP server gives Claude access to all mounted backends through one
 endpoint. A fresh install has one backend, Enterprise Voitta MCP (`vim_*`),
@@ -343,16 +345,18 @@ See [A model account per window](#a-model-account-per-window).
 
 Needs Chrome 125 or later and the packaged app, not a source run.
 
-1. Open the dog menu → **Voitta Browser…** and press **Install**. It puts the
-   extension's files in a folder, registers Voitta Desktop as the extension's
-   native host and adds a **Voitta Browser** MCP server.
+1. Open the dog menu → **Voitta Browser…**. It opens the Voitta Browser card in
+   Settings → Actions. Press **Install**: it puts the extension's files in a
+   folder, registers Voitta Desktop as the extension's native host and adds a
+   **Voitta Browser** MCP server.
 2. Restart Voitta Desktop so that it serves the new MCP server.
-3. In Chrome, open `chrome://extensions`, switch on **Developer mode**, press
-   **Load unpacked** and choose the folder that the Voitta Browser window shows
-   (Cmd+Shift+G, then paste).
+3. In Chrome, open `chrome://extensions` (the card has a button for it), switch
+   on **Developer mode**, press **Load unpacked** and choose the folder the card
+   shows (Cmd+Shift+G in the file chooser, then paste; **Copy path** copies it).
+4. Press **Check again** on the card until it says **Ready**.
 
 If the kvm.voitta.ai install of Voitta Browser already owns this Mac, remove
-it first with `voitta-browser uninstall`. **Remove** in the same window undoes
+it first with `voitta-browser uninstall`. **Remove** on the same card undoes
 the setup; remove the extension itself in `chrome://extensions`.
 
 ## Ports
