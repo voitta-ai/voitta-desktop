@@ -95,8 +95,8 @@ def _restart_voitta_desktop():
       app is already registered with the macOS WindowServer/launchd under this
       PID; the fresh image never comes back cleanly (the symptom: app quits and
       stays dead). Instead we spawn a *detached* shell helper that waits for
-      THIS process to fully exit (so the fixed proxy port is released — see
-      _resolve_port) and then `open`s the bundle, and we quit cleanly via
+      THIS process to fully exit (so the fixed proxy ports are released; a
+      busy port stops the new copy's startup) and then `open`s the bundle, and we quit cleanly via
       rumps.quit_application() so atexit handlers run (claude-link disarm,
       subprocess teardown).
     - **Terminal dev** (`python app.py`) — os.execv works fine and keeps the
@@ -576,7 +576,7 @@ class SettingsWindowMixin:
         """
         from claude_link import (
             load_claude_settings, settings_file_is_malformed,
-            is_voitta_connected, plan_connect, plan_disconnect, apply_changes,
+            is_voitta_connected, plan_connect, plan_disconnect,
         )
         from ui.claude_link_popup import ClaudeLinkPopup
 
@@ -620,37 +620,18 @@ class SettingsWindowMixin:
         popup.open(plan, title=title, ok_label=ok_label)
 
     def _apply_claude_link_plan(self, plan) -> list[str]:
-        """Write a Connect/Disconnect plan to ~/.claude/settings.json and keep
-        Voitta's own bookkeeping in step. Used by the Connect popup and by
-        Settings → Actions → Configure Claude. Raises if the file can't be
-        written. Returns notes worth showing (e.g. "restart needed")."""
-        from claude_link import apply_changes
-        apply_changes(plan)
-        notes = []
-        # Record the user's intent. Connect → armed=True so the next start
-        # auto-arms after quit-time disarm; Disconnect → armed=False so quit
-        # stops touching settings.json.
-        self.claude_link_armed = (plan.target == "connect")
-        self._config.setdefault("claude_link", {})["armed"] = self.claude_link_armed
-        save_config(self._config)
-        # Inherited upstream goes into apps.json + the live proxy. The
-        # llm_proxy_port hasn't changed, so the running proxy keeps its
-        # listener; only the upstream URL it forwards to is different. The
-        # aiohttp proxy reads upstream_url at construction time, so a full
-        # effect requires a restart — say so.
-        if plan.voitta_upstream_change is not None:
-            new_upstream = plan.voitta_upstream_change.new
-            self._config.setdefault("llm_proxy", {})["upstream_url"] = new_upstream
-            save_config(self._config)
-            self.llm_upstream_url = new_upstream
-            notes.append(f"Voitta's upstream is now {new_upstream}: restart Voitta Desktop for it to take effect")
+        """The Connect popup's OK: apply the plan (claude_setup.apply_link_plan),
+        then tell the person what they should know and refresh the Actions tab.
+        Raises if settings.json can't be written."""
+        import claude_setup
+        result = claude_setup.apply_link_plan(self, plan)
+        if result.upstream_changed_to:
             _notify("Voitta Desktop", "Upstream URL updated",
                     "Restart Voitta Desktop for the new upstream to take effect.")
-        # The Actions tab shows the new state at once.
         push = getattr(self, "_push_actions", None)
         if push:
             push()
-        return notes
+        return result.notes
 
     # ── LLM Tools Status popup ───────────────────────────────────────────────
 

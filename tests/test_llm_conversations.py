@@ -251,6 +251,7 @@ async def test_store_endpoint(env):
 
 # ---- the window's backend (no AppKit window needed) ------------------------------------
 
+@pytest.mark.macos
 def test_window_rpc(tmp_path, claude):
     from ui.stored_conversations import StoredConversationsMixin
 
@@ -280,6 +281,7 @@ def test_window_rpc(tmp_path, claude):
     assert host._stored_menu_title() == "Stored conversations…"
 
 
+@pytest.mark.macos
 def test_menu_hook_needs_no_runtime(tmp_path, monkeypatch):
     """The menu is built before the runtime starts (app crashed at launch when it wasn't)."""
     import runtime as rt
@@ -396,6 +398,7 @@ async def test_recorded_through_the_proxy_and_kept_by_store(tmp_path, claude):
         await upstream.close()
 
 
+@pytest.mark.macos
 def test_unavailable_when_nothing_was_recorded(tmp_path, claude):
     _, transcript = claude
     store(tmp_path, transcript)                                  # no context_dir

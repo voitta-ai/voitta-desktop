@@ -67,7 +67,13 @@ class AnthropicProxy:
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", self.port)
-        await site.start()
+        try:
+            await site.start()
+        except BaseException:
+            # The port is taken (or the bind failed otherwise): release what was
+            # opened above, so a failed start leaves nothing behind.
+            await self.stop()
+            raise
         logger.info("LLM proxy listening on http://127.0.0.1:%d", self.port)
 
     async def stop(self):

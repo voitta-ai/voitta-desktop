@@ -137,14 +137,11 @@ def test_configure_claude_on_a_fresh_machine_with_the_real_claude_cli(tmp_path, 
     class Host(actions_mod.ActionsMixin):
         llm_proxy_port, mcp_proxy_port, llm_upstream_url = 18901, 18768, "https://api.anthropic.com"
         claude_link_armed = False
-        _config: dict = {}
         _settings_refs = None
         _llm = llm
 
-        def _apply_claude_link_plan(self, plan):        # the settings window's, minus AppKit
-            claude_link.apply_changes(plan)
-            self.claude_link_armed = plan.target == "connect"
-            return []
+        def __init__(self):
+            self._config = {}
 
         def _push_actions(self, name=None, result=None):
             if name and not done.done():

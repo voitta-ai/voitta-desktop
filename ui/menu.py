@@ -5,61 +5,33 @@ Two background servers: LLM proxy (aiohttp) and MCP proxy (FastMCP).
 """
 # Main UI module: manages menu bar interactions and background server lifecycle
 
-import atexit
-import json
 import logging
 import os
-import sys
-import threading
-import time
-from pathlib import Path
 
 import rumps
 from AppKit import (
-    NSApp, NSApplication,
+    NSApp,
     NSApplicationActivationPolicyAccessory,
     NSApplicationActivationPolicyRegular,
-    NSAttributedString, NSBackingStoreBuffered, NSBezierPath,
-    NSColor, NSEvent, NSEventMaskKeyDown, NSEventModifierFlagCommand,
-    NSEventModifierFlagShift,
-    NSFloatingWindowLevel, NSFont, NSFontAttributeName,
+    NSAttributedString, NSColor, NSEvent, NSEventMaskKeyDown, NSEventModifierFlagCommand,
+    NSEventModifierFlagShift, NSFont, NSFontAttributeName,
     NSBaselineOffsetAttributeName,
     NSForegroundColorAttributeName, NSImage, NSMutableAttributedString,
     NSSize, NSTextAttachment, NSTextAttachmentCell,
-    NSWindow, NSWindowStyleMaskTitled, NSWindowStyleMaskClosable,
-    NSScreen,
 )
 from app_base import AppBase
-from config import (
-    load_config, save_config, migrate_from_legacy, apps_for_backend,
-    claude_link_armed, CONFIG_PATH, CONFIG_DIR,
-)
-from middleware import ConversationTracker, RequestLogger
-from middleware.cache_sim import CacheSimulator
-from optimizers import OptimizerPipeline, configure_tool_window
-from optimizers.bash_compress import BashCompressor
-from optimizers.image import ImageOptimizer
-from optimizers.thinking import ThinkingOptimizer
-from optimizers.tool_result import ToolResultOptimizer
-from optimizers.tool_use import ToolUseOptimizer
-from proxy import AnthropicProxy
-from llmgw.web import LlmAccounts
-from ui._native import (
-    _notify, _FocusTrigger, _InfoTicker, _is_port_free, _grab_free_port,
-    _show_modal, _SettingsTitleObserver,
-)
+from config import save_config
+from ui._native import _show_modal
 from ui.auth_flows import AuthFlowsMixin
 from ui.menu_builder import MenuBuilderMixin
-from ui.mcp_health_badge import describe, style_alert_item, style_status_button
-from ui.mcp_lifecycle import MCPLifecycleMixin, OAUTH_REDIRECT_PORT
+from mcpproxy.health import describe
+from ui.mcp_health_badge import style_alert_item, style_status_button
 from ui.session_explorer import SessionExplorerMixin
 from ui.actions import ActionsMixin
 from ui.settings_window import SettingsWindowMixin
 from ui.stored_conversations import StoredConversationsMixin
 
 logger = logging.getLogger("voitta-desktop")
-
-LEGACY_SETTINGS_PATH = Path.home() / ".voitta_auth_settings.json"
 
 ICON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "images", "icon_menubar_bright.png")
 
@@ -68,114 +40,26 @@ ICON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # ── Main App ─────────────────────────────────────────────────────────────────
 
 class VoittaDesktopApp(
-    AuthFlowsMixin, MCPLifecycleMixin, SessionExplorerMixin, MenuBuilderMixin,
+    AuthFlowsMixin, SessionExplorerMixin, MenuBuilderMixin,
     SettingsWindowMixin, StoredConversationsMixin, ActionsMixin, rumps.App, AppBase,
 ):
-    """The macOS menu bar driver.
+    """The macOS menu bar front end.
 
-    AppBase comes last so this class's own definitions (notify_update,
-    _load_or_migrate_config, _resolve_port) win the MRO; what it inherits is
-    the shared background-server lifecycle, start_background_servers().
+    Starts through AppBase like every front end (config, ports, local MCP
+    servers, the proxy stack); what is here is drawing the menu and windows.
+    AppBase comes last so the front end's own notify_update wins the MRO.
     """
     def __init__(self):
         super().__init__("VoittaDesktop", title=None, quit_button=None)
-
         self._noop = lambda _: None
-        self._auth_lock = threading.Lock()
-        self._auth = {}
-
-        # Load config. No apps.json yet means a fresh install, which gets
-        # Settings opened for it (see _install_entry_points).
-        first_run = not CONFIG_PATH.exists()
-        self._config = self._load_or_migrate_config()
-        mcp_proxy_cfg = self._config.get("mcp_proxy", {})
-        llm_proxy_cfg = self._config.get("llm_proxy", {})
-
-        # Unified list of editable MCP backends — server.py + lifecycle drive
-        # everything off this. The legacy mcp_proxy URL/key fields and the
-        # mcp_subprocess block are still present in apps.json (kept for
-        # rollback safety) but no code reads them anymore.
-        self.mcp_servers = list(self._config.get("mcp_servers", []))
-        self.mcp_proxy_port = self._resolve_port("MCP proxy", mcp_proxy_cfg.get("port", 18765))
-        self.llm_proxy_port = self._resolve_port("LLM proxy", llm_proxy_cfg.get("port", 18900))
-        self.llm_upstream_url = llm_proxy_cfg.get("upstream_url", "https://api.anthropic.com")
-
-        # Init auth state per (app, backend)
+        # Config, ports, auth state and the proxy stack: the one startup every
+        # front end shares (app_base.py). A busy port raises StartupError,
+        # which main() shows as an alert before quitting.
+        self._init_base()
         for app in self._config.get("apps", []):
-            for backend in app.get("use_for", []):
-                self._auth[(app["id"], backend)] = {
-                    "token": None, "refresh_token": None,
-                    "profile": None, "refresh_timer": None, "msal_app": None,
-                }
             if app["type"] == "microsoft":
                 self._rebuild_msal_for_app(app)
-
-        self.disabled_tools = set(self._config.get("disabled_tools", []))
-        tools_cfg = self._config.get("tools", {})
-        self.suppress_codex_popup = bool(tools_cfg.get("suppress_codex_popup", True))
-        self.suppress_claude_popup = bool(tools_cfg.get("suppress_claude_popup", False))
-        self.claude_link_armed = claude_link_armed(self._config)
-        self._mcp_tools = {}
-        self._mcp_upstream_instructions: dict[str, str] = {}
-
-        self._active_app = {}
-        self._init_active_defaults()
-
-        # Sync .env and start MCP subprocesses
-        self._sync_edit_mcp_env()
-        self._sync_jira_mcp_env()
-        self._start_mcp_subprocesses()
-
-        # LLM proxy components
-        self._tracker = ConversationTracker()
-        self._request_logger = RequestLogger()
-        time_cfg = self._config.get("time", {})
-        self._tool_result_optimizer = ToolResultOptimizer(
-            keep_turns=int(time_cfg.get("tool_result_keep_turns", 5))
-        )
-        self._image_optimizer = ImageOptimizer(
-            keep_turns=int(time_cfg.get("image_keep_turns", 5))
-        )
-        self._thinking_optimizer = ThinkingOptimizer(
-            keep_turns=int(time_cfg.get("thinking_keep_turns", 5))
-        )
-        bash_cfg = self._config.get("bash", {})
-        self._bash_compressor = BashCompressor(
-            strip_ansi=bool(bash_cfg.get("strip_ansi", True)),
-            trim_whitespace=bool(bash_cfg.get("trim_whitespace", True)),
-            strip_progress=bool(bash_cfg.get("strip_progress", False)),
-            smart_commands=bool(bash_cfg.get("smart_commands", False)),
-        )
-        self._tool_use_optimizer = ToolUseOptimizer(
-            keep_turns=int(time_cfg.get("tool_result_keep_turns", 5)),
-            min_chars=int(bash_cfg.get("tool_use_ref_min_chars", 500)),
-        )
-        opt_cfg = self._config.get("optimizer", {})
-        # BashCompressor runs first so other Bash-handling optimizers see
-        # already-compressed output (no double accounting).
-        self._optimizer_pipeline = OptimizerPipeline(
-            [self._bash_compressor, self._tool_use_optimizer, self._tool_result_optimizer,
-             self._image_optimizer, self._thinking_optimizer],
-            enabled=bool(opt_cfg.get("enabled", True)),
-            haiku_only=bool(opt_cfg.get("haiku_only", False)),
-        )
-        configure_tool_window(self._optimizer_pipeline.optimizers, time_cfg)
-        self._cache_sim = CacheSimulator(tracker=self._tracker)
-        # LLM accounts: which upstream each Claude Code window's requests go
-        # to, after the middleware above. "As is" (the default) changes nothing.
-        self._llm = LlmAccounts(port=self.llm_proxy_port)
-        self._tracker.on_context = self._llm.record_context
-        self._llm.tool_gate = lambda: getattr(self, "_tool_gate", None)  # /mcp per-window tools
-        self._llm.mcp_url = f"http://127.0.0.1:{self.mcp_proxy_port}/mcp"
-        self._proxy = AnthropicProxy(
-            middlewares=[self._request_logger, self._tracker, self._optimizer_pipeline, self._cache_sim],
-            port=self.llm_proxy_port,
-            upstream_url=self.llm_upstream_url,
-            llm=self._llm,
-        )
-        self._proxy_running = False
-        self.terminal_mode = False
-        self._tracker.app_ref = self  # enables notify_update callbacks
+        self._build_proxy_stack()
 
         # Build menu
         self._menu_items = {}
@@ -185,8 +69,8 @@ class VoittaDesktopApp(
         self._update_auth_state()
         self._install_edit_shortcuts()
 
-        # Start background servers — both proxies and the request watchdog
-        # are coroutines on the one shared loop. See runtime.py.
+        # Local MCP servers, then both proxies (returns once both listen, or
+        # raises StartupError), then the Claude link re-armed if it was on.
         self.start_background_servers()
 
         # Sign-ins survive a restart: reload stored refresh tokens and let
@@ -194,22 +78,13 @@ class VoittaDesktopApp(
         # runtime up, since each refresh is scheduled on it.
         self.restore_refresh_tokens()
 
-        # Claude link lifecycle: re-arm now if user intent says so, and disarm
-        # on the way out.
-        #
-        # The disarm used to be an atexit handler, on the stated assumption
-        # that rumps.quit_application delivers NSApplicationWillTerminate to
-        # atexit handlers. It does not: terminate: ends the process with a C
-        # exit() that never runs Python's atexit at all, so this had never
-        # executed once — ~/.claude/settings.json was left pointing at the
-        # proxy after every quit. Observing the notification directly is what
-        # actually works.
+        # The clean-up start_background_servers registered (disarm the Claude
+        # link, stop the local servers, stop the runtime) must run on quit.
+        # AppKit's terminate: ends the process with a C exit() that never runs
+        # Python's atexit, so the termination notification is observed instead.
         import lifecycle
-        self._rearm_claude_link_if_intended()
-        lifecycle.register_cleanup(self._disarm_claude_link_on_quit,
-                                   "disarm_claude_link")
         lifecycle.install_appkit_termination_observer()
-        self._install_entry_points(first_run)
+        self._install_entry_points(self.first_run)
 
     def _install_entry_points(self, first_run: bool) -> None:
         """Give the user a way in that does not depend on the status item.
@@ -242,48 +117,6 @@ class VoittaDesktopApp(
         )])
         if first_run:
             AppHelper.callAfter(self.show_settings, None)
-
-    def _resolve_port(self, label: str, port: int) -> int:
-        """If `port` is taken, ask the user whether to switch to an
-        OS-assigned free port or quit. Quit means quit — no half-running app.
-
-        We only fall back to a runtime port; we don't persist it. That keeps
-        the issue visible (user gets prompted again next launch) and lets the
-        underlying conflict — usually a stale Voitta Desktop instance — get
-        cleaned up rather than papered over.
-        """
-        if _is_port_free(port):
-            return port
-
-        # _resolve_port runs from __init__, before rumps.App.run() boots the
-        # NSApplication. PyObjC's `NSApp` resolves lazily and returns None
-        # until sharedApplication() has been called, which is why this branch
-        # crashed the first time someone hit a busy port. Materialize it now
-        # so the alert (and any subsequent NSApp.* call) work pre-run.
-        NSApplication.sharedApplication()
-        NSApp.activateIgnoringOtherApps_(True)
-        result = rumps.alert(
-            title=f"{label} port {port} in use",
-            message=(
-                f"Port {port} is already in use by another process — most "
-                f"likely a previous copy of Voitta Desktop that didn't shut "
-                f"down cleanly.\n\n"
-                f"Use a different port for this session?\n\n"
-                f"Note: existing Claude Code links still point at port "
-                f"{port}, so you'll need to re-run \"Link Claude\" from the "
-                f"menu for them to find the new port."
-            ),
-            ok="Use another port",
-            cancel="Quit",
-        )
-        if result != 1:
-            logger.info("%s port %d in use; user chose Quit", label, port)
-            sys.exit(0)
-
-        new_port = _grab_free_port()
-        logger.warning("%s port %d in use; using OS-assigned port %d for this session",
-                       label, port, new_port)
-        return new_port
 
     def _promote_for_keyboard(self):
         """Promote app to a Regular activation policy so popup windows can
@@ -350,46 +183,6 @@ class VoittaDesktopApp(
         )
 
     # ── Config ───────────────────────────────────────────────────────────────
-
-    def _load_or_migrate_config(self):
-        if CONFIG_PATH.exists():
-            return load_config()
-        # Try migrating from voitta-auth legacy
-        legacy = {}
-        if LEGACY_SETTINGS_PATH.exists():
-            try:
-                legacy = json.loads(LEGACY_SETTINGS_PATH.read_text())
-            except Exception:
-                pass
-        # Also try voitta-auth apps.json
-        old_auth_config = Path.home() / ".voitta_auth" / "apps.json"
-        if old_auth_config.exists():
-            try:
-                data = json.loads(old_auth_config.read_text())
-                # Migrate proxy -> mcp_proxy
-                if "proxy" in data and "mcp_proxy" not in data:
-                    data["mcp_proxy"] = data.pop("proxy")
-                if "llm_proxy" not in data:
-                    data["llm_proxy"] = {"port": 18900, "upstream_url": "https://api.anthropic.com"}
-                else:
-                    data["llm_proxy"].setdefault("upstream_url", "https://api.anthropic.com")
-                save_config(data)
-                return data
-            except Exception:
-                pass
-        config = migrate_from_legacy(legacy)
-        save_config(config)
-        return config
-
-    def _app_by_id(self, app_id):
-        return next((a for a in self._config.get("apps", []) if a["id"] == app_id), None)
-
-    def _init_active_defaults(self):
-        for backend in ("rag", "google_workspace"):
-            for app in apps_for_backend(self._config, backend):
-                key = (backend, app["type"])
-                if key not in self._active_app:
-                    self._active_app[key] = app["id"]
 
     def _set_active(self, backend, app_id):
         app = self._app_by_id(app_id)

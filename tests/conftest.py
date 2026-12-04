@@ -29,6 +29,16 @@ import pytest  # noqa: E402
 import paths  # noqa: E402
 
 
+def pytest_collection_modifyitems(config, items):
+    """Tests marked ``macos`` drive real AppKit objects; elsewhere they are skipped, with the reason shown."""
+    if sys.platform == "darwin":
+        return
+    skip = pytest.mark.skip(reason="needs the macOS AppKit bridge")
+    for item in items:
+        if item.get_closest_marker("macos"):
+            item.add_marker(skip)
+
+
 @pytest.fixture
 def tmp_home(tmp_path, monkeypatch):
     """Point the path module at a per-test tree.

@@ -14,13 +14,10 @@ Measured before the fix: 3 open/close cycles → 3 live popups.
 from __future__ import annotations
 
 import gc
-import sys
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin", reason="requires the macOS AppKit bridge"
-)
+pytestmark = pytest.mark.macos
 
 AppKit = pytest.importorskip("AppKit")
 WebKit = pytest.importorskip("WebKit")

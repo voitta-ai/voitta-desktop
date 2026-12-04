@@ -17,6 +17,8 @@ import json
 import pathlib
 import re
 import socket
+import sys
+import types
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -24,7 +26,6 @@ from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.types import Implementation
 
-import ui.tool_gate as tool_gate_ui
 from llmgw import window_header
 from mcpproxy.health import McpServerHost
 from mcpproxy.server import ToolGateMiddleware, _OWN_TOOLS_NOTICE
@@ -58,6 +59,19 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+# The popup itself is AppKit (ui/tool_gate.py, tested in test_tool_gate_appkit.py on macOS). These tests are about
+# the proxy's side, which imports the popup's two entry points when it needs them: a scripted stand-in module answers
+# instead, so they run on every platform.
+tool_gate_ui = types.ModuleType("ui.tool_gate")
+tool_gate_ui.gate_is_open = lambda: False
+tool_gate_ui.show_tool_gate = None          # each test's server fixture scripts the answers
+
+
+@pytest.fixture(autouse=True)
+def scripted_popup_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ui.tool_gate", tool_gate_ui)
 
 
 @pytest.fixture

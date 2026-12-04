@@ -1,4 +1,4 @@
-"""MCP subprocess + Claude-link lifecycle for VoittaDesktopApp.
+"""MCP subprocess + Claude-link lifecycle, shared by every front end (macOS menu bar, terminal UI, headless).
 
 Subprocess launching is data-driven from ``self._config['mcp_servers']``:
 each entry with ``kind=subprocess`` and ``subprocess.template ∈
@@ -22,10 +22,16 @@ Servers we launch (the HTTP-subprocess templates) are tracked in
 stdout/stderr captured to ``~/.voitta-desktop/logs/mcp-<id>.log``, and can be
 started/stopped/restarted live via the public ``*_mcp_server`` methods — the
 settings UI drives these through the WKWebView bridge.
+
+Each server we launch is recorded in ``state/mcp/<id>.json`` (pid and argv). A
+server left running by a run that crashed is recognised by that record (same
+pid, same command line) and stopped before relaunching. Anything else holding a
+server's port is left alone: that server is reported as not started, with the
+reason, and nothing is killed (ports.py).
 """
 from __future__ import annotations
 
-import atexit
+import json
 import logging
 import os
 import signal
@@ -33,14 +39,11 @@ import subprocess
 import time
 from pathlib import Path
 
-from config import load_config
+import paths
 from paths import write_private
+from ports import port_is_free
 
 logger = logging.getLogger("voitta-desktop")
-
-# OAuth redirect port still lives in cfg.oauth (independent of MCPs).
-_oauth_cfg = load_config().get("oauth", {})
-OAUTH_REDIRECT_PORT = int(_oauth_cfg.get("redirect_port", 53214))
 
 
 def _subprocess_servers(cfg: dict, template: str) -> list[dict]:
@@ -73,60 +76,62 @@ def _is_controllable(server: dict) -> bool:
     return (server.get("subprocess") or {}).get("template", "") in _CONTROLLABLE_TEMPLATES
 
 
-def _listeners_on_port(port: int) -> list[int]:
-    """PIDs with a LISTEN socket on `port` (macOS, via lsof). Empty on any
-    error — reclaim is best-effort."""
+def _safe_name(server_id: str) -> str:
+    return "".join(c if (c.isalnum() or c in "-_") else "_" for c in server_id) or "server"
+
+
+def _pid_record(server_id: str) -> Path:
+    """Where the pid and argv of the server we launched for ``server_id`` are recorded."""
+    return paths.STATE_DIR / "mcp" / f"{_safe_name(server_id)}.json"
+
+
+def _command_line(pid: int) -> str | None:
+    """The full command line of a running process (POSIX ps), or None if it is not running.
+
+    -ww: without it, ps cuts its output to 80 columns when it is not writing to a terminal (procps on Linux), and a
+    long command line (a deep venv path) would never match its record (CI, 2026-12-02)."""
     try:
-        out = subprocess.run(
-            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
-            capture_output=True, text=True, timeout=5,
-        ).stdout
-    except Exception:
-        return []
-    pids = []
-    for line in out.split():
-        try:
-            pids.append(int(line))
-        except ValueError:
-            pass
-    return pids
+        out = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
 
 
-def _reclaim_port(port: int, name: str):
-    """Kill any process listening on `port` so a fresh launch can bind. Skips
-    our own pid for safety. Best-effort: never raises."""
-    my_pid = os.getpid()
-    for pid in _listeners_on_port(port):
-        if pid == my_pid:
-            continue
-        logger.warning("reclaiming port %d from orphan pid %d (for %s)", port, pid, name)
+def _stop_recorded_orphan(server_id: str, name: str) -> None:
+    """Stop the process a previous run launched for this server and never stopped (it crashed or was killed), if
+    it is still running. It is ours only if its pid is alive AND runs the command line we recorded: a pid reused by
+    an unrelated process is left alone. The record is removed either way."""
+    record = _pid_record(server_id)
+    try:
+        data = json.loads(record.read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as e:
+        logger.warning("ignoring unreadable pid record %s: %s", record, e)
+        record.unlink(missing_ok=True)
+        return
+    pid, argv = data.get("pid"), data.get("argv") or []
+    running = _command_line(pid) if isinstance(pid, int) and pid > 0 else None
+    if running and argv and running == " ".join(argv):          # ps shows argv joined by spaces
+        logger.warning("stopping %s left running by an earlier run (pid %d)", name, pid)
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, signal.SIGTERM)                       # the launch then waits for the port
         except ProcessLookupError:
-            continue
-        except Exception as e:
-            logger.warning("could not SIGTERM pid %d: %s", pid, e)
-            continue
-    # Give SIGTERM a moment, then SIGKILL anything that's still bound.
-    if _listeners_on_port(port):
-        for _ in range(20):  # up to ~2s
-            time.sleep(0.1)
-            if not _listeners_on_port(port):
-                break
-        for pid in _listeners_on_port(port):
-            if pid == my_pid:
-                continue
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except Exception:
-                pass
+            pass
+        except OSError as e:
+            logger.warning("could not stop pid %d: %s", pid, e)
+    record.unlink(missing_ok=True)
+
+
+def _write_pid_record(server_id: str, pid: int, argv: list[str]) -> None:
+    record = _pid_record(server_id)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    write_private(record, json.dumps({"pid": pid, "argv": argv}))
 
 
 def _mcp_log_path(server_id: str) -> str:
     """Per-server combined stdout+stderr log under the desktop log dir."""
-    safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in server_id) or "server"
-    log_dir = os.path.expanduser("~/.voitta-desktop/logs")
-    return os.path.join(log_dir, f"mcp-{safe}.log")
+    return str(paths.LOG_DIR / f"mcp-{_safe_name(server_id)}.log")
 
 
 def _resolve_subprocess_launch(server: dict, base_env: dict):
@@ -191,7 +196,7 @@ def _resolve_subprocess_launch(server: dict, base_env: dict):
 
 
 class MCPLifecycleMixin:
-    """Mixin: MCP subprocess + Claude-link arm/disarm for ``VoittaDesktopApp``.
+    """Mixin (part of AppBase): MCP subprocess + Claude-link arm/disarm, for every front end.
 
     Methods depend on ``self._config``, ``self.claude_link_armed``,
     ``self.llm_proxy_port``, ``self.llm_upstream_url``,
@@ -310,13 +315,16 @@ class MCPLifecycleMixin:
             cwd = ""  # only templates that need no checkout get this far
         port = int((server.get("subprocess") or {}).get("port", 0) or 0)
         log_path = _mcp_log_path(sid)
-        # Reclaim the port from any orphan listener before binding. atexit
-        # doesn't run on force-quit/SIGKILL/crash, so a subprocess MCP can leak
-        # across sessions and squat its port — the next launch then dies with
-        # "address already in use". These ports are dedicated to desktop-managed
-        # MCP servers, so any listener is our own orphan: kill it, then bind.
-        if port:
-            _reclaim_port(port, name)
+        # A crash or SIGKILL skips the clean-up that stops these servers, so one
+        # may still be running from the previous run: stop it if (and only if)
+        # its pid record says it is ours. Then the port must be free; whoever
+        # else holds it keeps it, and this server is reported as not started.
+        _stop_recorded_orphan(sid, name)
+        if port and not self._wait_port_free(port):
+            reason = f"port {port} is in use by another process"
+            logger.warning("subprocess %r not started: %s", name, reason)
+            self._subprocess_failures[sid] = reason
+            return None
         try:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
             log_fh = open(log_path, "w")  # truncate per launch
@@ -329,22 +337,34 @@ class MCPLifecycleMixin:
             return None
         entry = {
             "proc": proc, "log_fh": log_fh, "log_path": log_path,
-            "name": name, "port": port, "intentional_stop": False,
+            "name": name, "port": port, "intentional_stop": False, "id": sid,
         }
         self._subprocesses[sid] = entry
+        self._subprocess_failures.pop(sid, None)
+        _write_pid_record(sid, proc.pid, argv)
         logger.info("Started %s (pid %d) on port %d", name, proc.pid, port)
         return entry
+
+    @staticmethod
+    def _wait_port_free(port: int, timeout_s: float = 3.0) -> bool:
+        """True once the port is free; a server just stopped may take a moment to release it."""
+        deadline = time.monotonic() + timeout_s
+        while not port_is_free(port):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        return True
 
     def _start_mcp_subprocesses(self):
         """Launch every mcp_servers entry whose process we own (google_mcp /
         jira_mcp / http_command). Called once at startup."""
         self._subprocesses = {}
+        self._subprocess_failures: dict[str, str] = {}   # server id -> why it was not started
         for server in self._config.get("mcp_servers", []) or []:
             if server.get("kind") != "subprocess":
                 continue
             self._launch_one_subprocess(server)
-        # Not atexit — AppKit's terminate: never runs those, which is why
-        # every startup used to reclaim ports from orphaned subprocesses.
+        # Not atexit alone — AppKit's terminate: never runs those.
         import lifecycle
         lifecycle.register_cleanup(self._stop_mcp_subprocesses,
                                    "stop_mcp_subprocesses")
@@ -373,6 +393,8 @@ class MCPLifecycleMixin:
             except Exception:
                 pass
             entry["log_fh"] = None
+        if entry.get("id"):
+            _pid_record(entry["id"]).unlink(missing_ok=True)
 
     # ── Per-server control (called from the settings bridge) ─────────────────
     #
@@ -421,7 +443,10 @@ class MCPLifecycleMixin:
         out = {"id": server_id, "controllable": controllable,
                "pid": None, "code": None}
         if not entry or entry.get("proc") is None:
-            out["state"] = "stopped"
+            failure = getattr(self, "_subprocess_failures", {}).get(server_id)
+            out["state"] = "failed" if failure else "stopped"
+            if failure:
+                out["error"] = failure
             return out
         proc = entry["proc"]
         rc = proc.poll()

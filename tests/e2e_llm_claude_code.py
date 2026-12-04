@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE_PORT, GW_PORT = 18999, 18950
+MCP_PORT = 18951        # the headless app's MCP proxy: unused here, but it must be free
 
 
 def wait_for(url):
@@ -46,7 +47,12 @@ def main():
     home = Path(tempfile.mkdtemp(prefix="voitta-llm-e2e-"))
     fake_url = f"http://127.0.0.1:{FAKE_PORT}"
     far = time.time() + 86400
-    (home / "apps.json").write_text("{}")  # an existing config: skip the legacy-settings migration
+    # The real headless app (app.py --headless) on this scratch home: its ports and upstream come from apps.json.
+    (home / "apps.json").write_text(json.dumps({
+        "llm_proxy": {"port": GW_PORT, "upstream_url": fake_url},
+        "mcp_proxy": {"port": MCP_PORT},
+        "mcp_servers": [],
+    }))
     (home / "llm").mkdir()
     (home / "llm" / "accounts.json").write_text(json.dumps({"active": "mistral:fake", "accounts": {
         "mistral:fake": {"id": "mistral:fake", "provider": "mistral", "kind": "openai_chat", "label": "fake mistral",
@@ -63,7 +69,7 @@ def main():
     procs = [
         subprocess.Popen([sys.executable, "tests/llm_fake_upstream.py", str(FAKE_PORT)], cwd=ROOT, env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([sys.executable, "tests/llm_headless_proxy.py", str(GW_PORT), fake_url], cwd=ROOT, env=env,
+        subprocess.Popen([sys.executable, "app.py", "--headless"], cwd=ROOT, env=env,
                          stdout=open(home / "proxy.log", "w"), stderr=subprocess.STDOUT),
     ]
     failures = 0

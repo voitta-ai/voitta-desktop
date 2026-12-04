@@ -1,4 +1,4 @@
-"""Terminal UI driver — Textual-based replacement for the Mac menu bar app.
+"""Terminal UI front end (Textual): the default on Linux, `--terminal` on macOS.
 
 Layout:
   ┌────────────────────────────────────────────────────┐
@@ -7,14 +7,13 @@ Layout:
   │ Status bar: savings · cache · arm toggle · backends│
   └────────────────────────────────────────────────────┘
 
-Run via:  python -m voitta_desktop --terminal
+Run via:  python app.py            (Linux)
+          python app.py --terminal (macOS)
 """
 
 from __future__ import annotations
 
-import io
 import logging
-import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,6 +24,7 @@ from textual.containers import Horizontal, ScrollableContainer
 from textual.message import Message
 from textual.widgets import Footer, Header, Label, ListItem, ListView, RichLog, Static
 
+import paths
 from app_base import AppBase
 
 if TYPE_CHECKING:
@@ -273,7 +273,7 @@ def _render_breakdown(conv) -> list[str]:
         if last.tool_call_chars:    parts.append(f"[yellow]calls {_k(last.tool_call_chars)}[/yellow]")
         if last.images:             parts.append(f"[dim]imgs ×{len(last.images)}[/dim]")
         if parts:
-            lines.append(f"[dim]last turn:[/dim]  " + "  ".join(parts))
+            lines.append("[dim]last turn:[/dim]  " + "  ".join(parts))
 
     # ── Cumulative savings ────────────────────────────────────────────
     total_in = sum(t.input_tokens + t.cache_read_input_tokens for t in conv.turns)
@@ -344,7 +344,7 @@ class LogPanel(RichLog):
 
 # ── stdout/stderr → log file + optional TUI panel ────────────────────────────
 
-_LOG_PATH = Path.home() / ".voitta-desktop" / "logs" / "desktop.log"
+_LOG_PATH = paths.LOG_DIR / "desktop.log"            # the same log app.py configures
 
 
 class _TUILogHandler(logging.Handler):
@@ -421,18 +421,20 @@ class TUIApp(App, AppBase):
         # ctrl+a is screen's prefix — use ctrl+d (arm/disarm) instead.
         # ctrl+b is tmux's prefix — avoid entirely.
         # ctrl+r has no multiplexer meaning in this context.
-        Binding("ctrl+d", "toggle_arm", "Arm/Disarm"),
+        Binding("ctrl+d", "toggle_arm", "Configure / disconnect Claude Code"),
         Binding("ctrl+r", "refresh_tools", "Refresh tools"),
         Binding("ctrl+l", "toggle_log", "Log"),
     ]
 
     def __init__(self):
         App.__init__(self)
-        _redirect_stdio(_LOG_PATH)
+        # The shared startup (app_base.py), before stdout and stderr go to the
+        # log: a busy port or a proxy that cannot start raises StartupError,
+        # which main() prints to the terminal before exiting.
         self._init_base()
-        self.mcp_proxy_port = self._resolve_port_terminal("MCP proxy", self.mcp_proxy_port)
-        self.llm_proxy_port = self._resolve_port_terminal("LLM proxy", self.llm_proxy_port)
         self._build_proxy_stack()
+        self.start_background_servers()
+        _redirect_stdio(_LOG_PATH)
         self._selected_conv_id: str | None = None
 
     def compose(self) -> ComposeResult:
@@ -456,8 +458,6 @@ class TUIApp(App, AppBase):
             logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s")
         )
         logging.getLogger().addHandler(_tui_log_handler)
-
-        self.start_background_servers()
         self._refresh_ui()
 
     # ── Incoming event from proxy threads ───────────────────────────
@@ -500,16 +500,31 @@ class TUIApp(App, AppBase):
     # ── Actions ─────────────────────────────────────────────────────
 
     def action_toggle_arm(self) -> None:
-        from claude_link import arm_claude_link, disarm_claude_link
+        """Ctrl+D. Not connected: configure Claude Code (all three steps,
+        claude_setup.py). Connected: disconnect its LLM proxy setting."""
+        import claude_setup
+        from claude_link import load_claude_settings, plan_disconnect
+        from runtime import runtime
+
         if self.claude_link_armed:
-            disarm_claude_link(self.llm_proxy_port)
-            self.claude_link_armed = False
-        else:
-            arm_claude_link(self.llm_proxy_port, self.llm_upstream_url)
-            self.claude_link_armed = True
-        self._config.setdefault("claude_link", {})["armed"] = self.claude_link_armed
-        self._save_config()
-        self.query_one("#status-bar", StatusBar).refresh_stats(self)
+            claude_setup.apply_link_plan(self, plan_disconnect(load_claude_settings(), self.llm_proxy_port))
+            self.notify("Claude Code no longer uses Voitta's LLM proxy.", title="Disconnected")
+            self.query_one("#status-bar", StatusBar).refresh_stats(self)
+            return
+
+        def done(fut):
+            try:
+                steps = fut.result()
+            except Exception as e:
+                self.call_from_thread(self.notify, f"{type(e).__name__}: {e}", title="Configure Claude",
+                                      severity="error")
+                return
+            text = "\n".join(f"{'✓' if s.ok else '✗'} {s.step}: {s.detail}" for s in steps)
+            self.call_from_thread(self.notify, text, title="Configure Claude",
+                                  severity="information" if all(s.ok for s in steps) else "error", timeout=15)
+            self.call_from_thread(self.query_one("#status-bar", StatusBar).refresh_stats, self)
+
+        runtime.submit(claude_setup.configure(self)).add_done_callback(done)
 
     def action_toggle_log(self) -> None:
         panel = self.query_one("#log-panel", LogPanel)

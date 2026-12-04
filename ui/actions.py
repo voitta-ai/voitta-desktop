@@ -19,7 +19,7 @@ places Claude Code reads:
 
 Host attributes consumed: ``_llm`` (LlmAccounts), ``llm_proxy_port``,
 ``mcp_proxy_port``, ``llm_upstream_url``, ``_settings_refs``, ``_config``,
-``_apply_claude_link_plan``, ``_open_claude_link_popup``, ``_reset_tool_gate``,
+``_open_claude_link_popup``, ``_reset_tool_gate``,
 ``_show_llm_tools_status``, ``_reveal_desktop_log``, ``show_stored_conversations``.
 """
 
@@ -219,56 +219,20 @@ class ActionsMixin:
         self._actions_check_mod(then=lambda: self._push_actions(name, result))
 
     def _configure_claude(self):
-        """All three user-level pieces; each one reports how it went."""
+        """All three user-level pieces (claude_setup.py); each one reports how it went."""
         if not self._start("configure_claude"):
             return
-        steps = []
-        from claude_link import load_claude_settings, plan_connect, settings_file_is_malformed
-        if settings_file_is_malformed():
-            steps.append({"step": "LLM proxy", "ok": False,
-                          "detail": "~/.claude/settings.json is not valid JSON; fix it by hand, then run this again."})
-        else:
-            plan = plan_connect(load_claude_settings(), self.llm_proxy_port, self.llm_upstream_url)
-            if plan.is_noop and getattr(self, "claude_link_armed", False):
-                steps.append({"step": "LLM proxy", "ok": True, "detail": "already set"})
-            else:
-                try:
-                    notes = self._apply_claude_link_plan(plan)
-                    steps.append({"step": "LLM proxy", "ok": True,
-                                  "detail": "; ".join(notes) or "ANTHROPIC_BASE_URL set"})
-                except Exception as e:
-                    logger.error("configure claude: settings.json failed: %s", e, exc_info=True)
-                    steps.append({"step": "LLM proxy", "ok": False, "detail": str(e)[:300]})
-
-        llm = getattr(self, "_llm", None)
-        if llm is None:
-            steps.append({"step": "MCP entry and mod", "ok": False, "detail": "the LLM proxy is not running"})
-            self._finish("configure_claude", {"ok": False, "steps": steps})
-            return
-
-        async def rest():
-            entry_status, entry_steps = await llm.configure_mcp_entry()
-            mod = await llm.install_mod(reinstall=False)
-            return entry_status, entry_steps, mod
+        import claude_setup
 
         def done(fut):
             try:
-                entry_status, entry_steps, mod = fut.result()
-                entry_ok = entry_status in ("set", "other_helper")
-                steps.append({"step": "MCP entry", "ok": entry_ok, "detail": _entry_detail(entry_status),
-                              "log": entry_steps})
-                steps.append({"step": "/llm mod", "ok": bool(mod.get("ok")),
-                              "detail": (f"voitta-llm {mod.get('installed')}" if mod.get("ok")
-                                         else (mod.get("error") or "install failed")),
-                              "log": mod.get("steps")})
+                steps = [s.to_json() for s in fut.result()]
             except Exception as e:
                 logger.exception("configure claude failed")
-                steps.append({"step": "MCP entry and mod", "ok": False, "detail": f"{type(e).__name__}: {e}"})
-            ok = all(s["ok"] for s in steps)
-            logger.info("configure claude: %s", [(s["step"], s["ok"]) for s in steps])
-            self._finish("configure_claude", {"ok": ok, "steps": steps})
+                steps = [{"step": "Configure Claude", "ok": False, "detail": f"{type(e).__name__}: {e}"}]
+            self._finish("configure_claude", {"ok": all(s["ok"] for s in steps), "steps": steps})
 
-        runtime.submit(rest()).add_done_callback(done)
+        runtime.submit(claude_setup.configure(self)).add_done_callback(done)
 
     def _install_mod(self, reinstall: bool):
         name = "reinstall_mod" if reinstall else "install_mod"
@@ -287,15 +251,3 @@ class ActionsMixin:
             self._finish(name, result)
 
         runtime.submit(llm.install_mod(reinstall=reinstall)).add_done_callback(done)
-
-
-def _entry_detail(status: str) -> str:
-    return {
-        "set": "voitta → this Voitta's MCP proxy, with the header script",
-        "other_helper": "voitta → this Voitta's MCP proxy; it keeps your own header script, "
-                        "so /mcp can't give one window its own tools",
-        "not_http": "voitta is not an HTTP entry (set up by hand?); left alone",
-        "no_entry": "could not add the voitta entry (see the log)",
-        "missing": "could not add the header script (see the log)",
-        "stale": "could not repair the header script (see the log)",
-    }.get(status, status)

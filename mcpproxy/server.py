@@ -148,6 +148,14 @@ def _make_voitta_rag_legacy_factory(app_ref, url: str):
     return factory
 
 
+# Auth types whose token comes from an interactive sign-in (the menu bar app's Auth tab).
+SIGN_IN_AUTH_TYPES = frozenset({"oauth_app", "voitta_rag_legacy"})
+
+
+def needs_sign_in(server: dict) -> bool:
+    return ((server.get("auth") or {}).get("type") or "none") in SIGN_IN_AUTH_TYPES
+
+
 def _make_oauth_app_factory(app_ref, url: str, backend: str, app_type: str):
     """Per-user OAuth Bearer token — looks up the active Auth-tab app for the
     given (backend, app_type) pair and uses its current access token. Used
@@ -795,17 +803,15 @@ def build_mcp_proxy(app_ref, port: int):
 
     mcp_servers = list(app_ref.mcp_servers)
 
-    # Terminal mode: subprocess-kind servers require OAuth/local processes
-    # that aren't supported outside macOS. Filter them out silently.
+    # A server whose auth is an interactive sign-in can only be signed in to
+    # from the menu bar app's windows (macOS). Elsewhere it is not mounted, and
+    # says so, rather than mounted and failing every call with an auth error.
     if getattr(app_ref, "terminal_mode", False):
-        skipped = [s for s in mcp_servers if s.get("kind") == "subprocess"]
-        if skipped:
-            logger.info(
-                "terminal mode: skipping %d subprocess server(s): %s",
-                len(skipped),
-                ", ".join(s.get("name", s.get("prefix", "?")) for s in skipped),
-            )
-        mcp_servers = [s for s in mcp_servers if s.get("kind") != "subprocess"]
+        unavailable = [s for s in mcp_servers if needs_sign_in(s)]
+        for s in unavailable:
+            logger.warning("MCP server %r not mounted: it needs a sign-in, which is only possible in the macOS menu "
+                           "bar app", s.get("name") or s.get("prefix"))
+        mcp_servers = [s for s in mcp_servers if not needs_sign_in(s)]
     main_server = FastMCPServer(
         "voitta-desktop",
         instructions="",  # refreshed per-session below
@@ -948,7 +954,7 @@ def build_mcp_proxy(app_ref, port: int):
     return main_server
 
 
-async def serve_mcp_proxy(app_ref, port: int) -> None:
+async def serve_mcp_proxy(app_ref, port: int, *, on_started=None) -> None:
     """Build the proxy and serve it on the caller's event loop.
 
     ``FastMCP.run()`` creates and owns an event loop, which is why this used
@@ -956,15 +962,13 @@ async def serve_mcp_proxy(app_ref, port: int) -> None:
     running, so the MCP proxy shares the one in runtime.py with everything
     else. It is fastmcp's HTTP app under our own uvicorn server, watched and
     rebuilt in place if it breaks (see health.py); the menu bar reads
-    ``app_ref._mcp_health``.
+    ``app_ref._mcp_health``. ``on_started(error)`` is told once how the first
+    start went: None when it listens, the reason when it could not start.
     """
     from .health import McpServerHost
-    host = McpServerHost(app_ref, port, build_mcp_proxy)
+    host = McpServerHost(app_ref, port, build_mcp_proxy, on_started=on_started)
     app_ref._mcp_host = host
     app_ref._mcp_health = host.health
     await host.serve()
 
 
-def run_mcp_proxy(app_ref, port: int) -> None:
-    """Blocking entry point, kept for the terminal driver and for tests."""
-    asyncio.run(serve_mcp_proxy(app_ref, port))

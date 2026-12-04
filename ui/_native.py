@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import socket
 
 import objc
 import rumps
@@ -55,6 +54,15 @@ def _notify(title, subtitle, message):
         rumps.notification(title, subtitle, message)
     except Exception:
         pass
+
+
+def show_startup_failure(message: str) -> None:
+    """The app cannot start (app_base.StartupError): say why, with one button, Quit. Called before the menu bar app
+    runs, so the shared application is created here first (PyObjC's NSApp is None until it is)."""
+    from AppKit import NSApplication
+    NSApplication.sharedApplication()
+    NSApp.activateIgnoringOtherApps_(True)
+    rumps.alert(title="Voitta Desktop could not start", message=message, ok="Quit")
 
 
 # ── NSAlert helpers ──────────────────────────────────────────────────────────
@@ -106,34 +114,6 @@ class _InfoTicker(NSObject):
         except Exception as e:
             logger.debug("info ticker failed: %s", e)
             timer.invalidate()
-
-
-def _is_port_free(port: int) -> bool:
-    """True if 127.0.0.1:<port> is bindable right now."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # Sockets a previous instance left in TIME_WAIT must not count as "in
-    # use" (a relaunch seconds after a quit would show a false port dialog);
-    # a live listener still fails the bind.
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        s.bind(("127.0.0.1", port))
-    except OSError:
-        return False
-    finally:
-        s.close()
-    return True
-
-
-def _grab_free_port() -> int:
-    """Ask the OS for an unused port. There's a TOCTOU window between this
-    returning and the actual proxy binding it — acceptable since we only call
-    this seconds before binding."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind(("127.0.0.1", 0))
-    try:
-        return s.getsockname()[1]
-    finally:
-        s.close()
 
 
 def _show_modal(alert, first_field=None):
