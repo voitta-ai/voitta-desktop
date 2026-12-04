@@ -5,7 +5,7 @@ macOS menu bar app (and, on Linux, a terminal or headless app) that fuses two pr
 - **LLM Proxy** (port 18900) — intercepts Claude API calls, routes each Claude Code window to a model account, tracks conversations, optimizes context
 - **MCP Auth Proxy** (port 18765) — unified FastMCP endpoint that aggregates RAG, Google Workspace, Jira and other MCP servers with automatic OAuth2 token injection, plus a built-in browser
 
-The dog in your menu bar shows the active conversation count. Click it for auth status on top, live conversation details below.
+The dog in your menu bar shows the active conversation count. Click it for auth status on top, then the LLM proxy and a conversation count that opens the Session Explorer.
 
 ## Contents
 
@@ -62,7 +62,7 @@ Setup: [LLM accounts](#4-llm-accounts-optional). See `llmgw/__init__.py`.
 
 Some Claude models run safety classifiers that can decline a request.
 Anthropic's list includes Fable, Opus 5, Opus 5.5, Sonnet 5.5 and Haiku 5.5. A
-refusal is not an error: the API answers with HTTP 200 and
+refusal is not an HTTP error: the API answers with 200 and
 `stop_reason: "refusal"`, and `stop_details.category` names the policy area
 (`cyber`, `bio` and others) or is `null`. Benign security and biology work can
 trip it, and so can the first request of a session, which carries `CLAUDE.md`
@@ -72,7 +72,8 @@ and git status. See Anthropic's
 **What Claude Code does.** Claude Code 2.1.219 or later can switch a flagged
 request to a fallback model, which depends on the model that refused and the
 category. Some combinations have none, such as biology on Sonnet 5.5 or Opus 5,
-and the turn then ends with an error. Claude Code shows a notice and stays on the
+and the turn then ends with the refusal, shown as an API error. Claude Code
+shows a notice and stays on the
 fallback model. **Switch models when a message is flagged** in `/config` lets
 you decide each time. See [Automatic model fallback](https://code.claude.com/docs/en/model-config#automatic-model-fallback).
 In the check described at the end of this section, Claude Code sent the refused
@@ -101,9 +102,11 @@ Code receives, and so what its switch can do:
   another approach. Sending the same request to the same model usually earns
   another refusal.
 - To get another model's answer, pick another account for the window with
-  `/llm` and send the prompt again. The next request goes there with the
-  conversation as Claude Code holds it. Voitta Desktop never does this for you.
-  The model an account uses is its Main model, set in Settings → **LLMs**.
+  `/llm` and send the prompt again. The next request goes there after the
+  optimizers, with the conversation as Claude Code holds it (older tool results
+  may arrive as `get_vt_object` references). Voitta Desktop never does this for
+  you. An API-key or ChatGPT account uses its Main model, set in Settings →
+  **LLMs**; a Claude subscription account uses the model Claude Code asks for.
 - On As is and Claude accounts, leave Claude Code's switch on. On an
   Anthropic-compatible account it can only repeat the same model: start that
   window with `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` to skip it. Claude Code
@@ -114,14 +117,17 @@ Code receives, and so what its switch can do:
 Checked on 2026-12-04 with Claude Code 2.1.333 and Voitta Desktop 0.2.9, started
 headless on a scratch home, against fake upstreams. What Claude Code does is
 Anthropic's behavior and may change.
-`r-d/refusal-edit` is a separate experiment, not shipped, that puts a refused
-prompt back in the input box; it doesn't switch models.
+`r-d/refusal-edit` is a separate experiment, not shipped: after a refusal it
+offers Claude Code's rewind menu or puts the prompt back in the input box, and
+it doesn't switch models.
 
 ### See what Claude Code sends
 
-- The menu lists live conversations with token totals and cache percentage.
-  Click one for per-turn charts of messages, tool calls and results, bash
-  output, images and thinking, with what the optimizer removed marked.
+- The menu's conversation count opens the Session Explorer: the live
+  conversations with token totals and cache percentage, a per-turn chart of
+  messages, tool calls and results, bash output, images and thinking with what
+  the optimizer removed marked (the **Stats** tab), and each conversation's full
+  transcript (the **Explorer** tab).
 - A cache simulator estimates each turn's prompt-cache hit ratio and shows
   where a request first differs from the previous one. These are estimates,
   not billed numbers.
@@ -175,7 +181,8 @@ unchanged.
 
 Voitta Browser is built in. Each Claude Code window is its own agent in your
 Chrome, with its own control, tabs and tab group (`Voitta · <project folder>`),
-and gets Voitta Browser's `browser_*` tools: page snapshots, clicking, filling
+and gets Voitta Browser's tools, named `<prefix>_browser_*` (`Val_browser_*`
+unless you change the MCP entry's prefix): page snapshots, clicking, filling
 fields, screenshots, reading long lists, typing a stored secret and more. No
 separate MCP server process runs. The Chrome extension uses Chrome's
 `debugger` permission and works in the profile you load it into, with that
@@ -391,21 +398,27 @@ RAG (voitta.ai)
 Jira
 ●  Jira Cloud                   PROJ (you@company.com)
 
-── Conversations ────────────────────
-LLM Proxy  http://127.0.0.1:18900
-"Fix the login bug"  [1.2M cache:42%] ×12
-  ▶ user message...
-  ◆ thinking...
-  ⚙ Read(/src/app.py)
-  ◀ assistant response...
-"Add unit tests"  [800k cache:31%] ×5
+── LLM Proxy ─────────────────────────
+  http://127.0.0.1:18900
+  Optimize context
+  LLM Tools Status
+  LLM: As is
+  Reset tool gate
 
+2 conversations
+Stored conversations… (3)
+
+About Voitta Desktop
 Settings
+Voitta Browser…
 Help
 Quit
 ```
 
-Click a conversation to see a token usage chart. Click "Open conversation details..." for the interactive stacked-bar visualization.
+**Optimize context** turns the [context optimizer](#context-optimizer) on and
+off, and **LLM** sets the default account. Click **2 conversations** to open the
+Session Explorer (see [See what Claude Code sends](#see-what-claude-code-sends)).
+**Stored conversations…** opens the conversations kept with `/voitta-store`.
 
 ## Config storage
 
@@ -428,8 +441,9 @@ described next looks only in the `logs/` of the home it runs with, so with
 
 Every restart deletes the previous runs' conversations: the request JSONL,
 the per-conversation and rejected-request dumps, and the object store.
-Claude Code's own transcripts are untouched. A restart does not delete the
-`system_<hash>.json` files. In `llm/context/`, a window's folder is removed at
+Claude Code's own transcripts are untouched. Nothing in Voitta Desktop deletes
+the `system_<hash>.json` files; remove them by hand if you want them gone. In
+`llm/context/`, a window's folder is removed at
 a start only after 30 days with no new system prompt or tool list.
 
 On first run, Voitta Desktop picks up config from the older
