@@ -66,7 +66,9 @@ refusal is not an HTTP error: the API answers with 200 and
 `stop_reason: "refusal"`, and `stop_details.category` names the policy area
 (`cyber`, `bio` and others) or is `null`. Benign security and biology work can
 trip it, and so can the first request of a session, which carries `CLAUDE.md`
-and git status. See Anthropic's
+and git status
+([Claude Code](https://code.claude.com/docs/en/model-config#check-what-triggered-fallback)).
+See Anthropic's
 [Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback).
 
 **What Claude Code does.** Claude Code 2.1.219 or later can switch a flagged
@@ -84,10 +86,10 @@ before it switched or gave up.
 another account. It sends a request again by itself in two cases, neither a
 refusal: a provider's error for too many images (above), and a 401 on a Claude
 or ChatGPT subscription login, after the token is refreshed. The routing
-journal, which has one line per request (account, model asked, model sent,
-status), records a refused request with status 200 like any answer, and Voitta
-Desktop adds no marker for it in the menu or the viewer. What differs by account
-is what Claude Code receives, and so what its switch can do:
+journal, which has one line per model request (account, model asked, model
+sent, status), records a refused request with status 200 like any answer, and
+Voitta Desktop adds no marker for it in the menu or the viewer. What differs by
+account is what Claude Code receives, and so what its switch can do:
 
 | Account | What Claude Code receives | What follows in Claude Code 2.1.333 |
 |---|---|---|
@@ -213,8 +215,8 @@ turning the optimizer on cost more, not less:
 - A replay of 12 recorded sessions (2026-11-13), on the optimizer code of that
   date: input-side cost 34.2% higher with the optimizer on.
 - A live 8-prompt task (2026-12-01, 5 runs each way), on the same optimizer
-  code as v0.2.7: a run cost 2.7 times as much, $0.50 against $0.18 by Claude
-  Code's estimate.
+  code as v0.2.7: a run cost 2.7 times as much, $0.498 against $0.183 by Claude
+  Code's estimate (means).
 - A live task of 55 commands in one prompt (2026-12-01, one run each way), on
   the same optimizer code as v0.2.7. The trimming inside the run fired after 30
   and 50 tool results. The run with the optimizer cost 16% more, $1.33 against
@@ -280,7 +282,7 @@ shows what it will change before you click:
 |---|---|---|
 | LLM proxy | `~/.claude/settings.json` → `env.ANTHROPIC_BASE_URL` | `http://127.0.0.1:<LLM proxy port>` |
 | MCP server | Claude Code's user MCP servers, `~/.claude.json` → `voitta` | `http://127.0.0.1:<MCP proxy port>/mcp`, with Voitta's header script |
-| `/llm` mod | `claude plugin install voitta-llm@voitta` | `/llm`, `/voitta-store`, the `/mcp` tool popup |
+| `/llm` mod | `claude plugin marketplace add` (the app's own copy), then `claude plugin install voitta-llm@voitta` | `/llm`, `/voitta-store`, the `/mcp` tool popup |
 
 Everything else in those files is kept. The MCP entry and the mod are changed
 only through Claude Code's own CLI (`claude mcp add-json -s user`,
@@ -431,7 +433,7 @@ move it, with the exception below):
 
 - `apps.json` — OAuth apps, MCP servers, Jira credentials, proxy ports
 - `logs/` — `desktop.log`, request JSONL, per-conversation dumps, `system_<hash>.json` system prompts, MCP subprocess logs
-- `llm/` — LLM accounts and credentials, `/llm` window picks, open invites (mode 0600), and `context/`, each window's system prompts and tool definitions
+- `llm/` — LLM accounts and credentials, `/llm` window picks, open invites (mode 0600), `context/` (each window's system prompts and tool definitions) and `routes/` (the routing journal, one file per window, pruned at a start after 30 days)
 - `conversations/` — conversations stored with `/voitta-store`, one folder each (mode 0600; never purged)
 - `state/objects.db` — Removed tool results, images and calls, retrievable via `get_vt_object`
 - `cache/tools/` — Cached MCP tool listings (resilience)
@@ -459,7 +461,7 @@ locations if they exist.
 The MCP auth proxy launches two optional subprocesses. These are only needed if you use the corresponding backends:
 
 - **Google Workspace**: expects `google_workspace_mcp` at `~/DEVEL/google_workspace_mcp` (configurable via `GOOGLE_MCP_DIR`)
-- **Jira**: uses `mcp-atlassian` via `uvx` (install with `uv tool install mcp-atlassian`)
+- **Jira**: uses `mcp-atlassian` via `uvx`, which fetches it on first run (needs `uv`)
 
 If a subprocess directory doesn't exist, that backend is not started, and the
 log says why.
