@@ -282,7 +282,7 @@ shows what it will change before you click:
 |---|---|---|
 | LLM proxy | `~/.claude/settings.json` → `env.ANTHROPIC_BASE_URL` | `http://127.0.0.1:<LLM proxy port>` |
 | MCP server | Claude Code's user MCP servers, `~/.claude.json` → `voitta` | `http://127.0.0.1:<MCP proxy port>/mcp`, with Voitta's header script |
-| `/llm` mod | `claude plugin marketplace add` (the app's own copy), then `claude plugin install voitta-llm@voitta` | `/llm`, `/voitta-store`, the `/mcp` tool popup |
+| `/llm` mod | `claude plugin marketplace add` (the app's own copy; `update` once it is registered), then `claude plugin install voitta-llm@voitta` | `/llm`, `/voitta-store`, the `/mcp` tool popup |
 
 Everything else in those files is kept. The MCP entry and the mod are changed
 only through Claude Code's own CLI (`claude mcp add-json -s user`,
