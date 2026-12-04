@@ -49,9 +49,9 @@ login (**As is**). Voitta Desktop can answer them from other accounts:
   (DeepSeek) already speak it, so their requests are forwarded in that format.
 - Each window picks its own account with `/llm`. The others use the default.
 - Claude Code's background (Haiku) requests can go to another account.
-- When a provider refuses a request for holding too many images and names its
-  limit, Voitta Desktop trims to that limit, sends the request again once and
-  remembers the limit.
+- When a provider rejects a request with an error for holding too many images
+  and names its limit, Voitta Desktop trims to that limit, sends the request
+  again once and remembers the limit.
 - Requests still pass every optimizer first. There is no fallback: a failing
   account returns its error to Claude Code, and a refused request is not sent
   to another account (see [When a model refuses](#when-a-model-refuses)).
@@ -80,11 +80,12 @@ request once more on the same model, with a note that the response was stopped,
 before it switched or gave up.
 
 **What Voitta Desktop does.** It never retries a refusal and never sends one to
-another account. The routing journal, which has one line per request (account,
-model asked, model sent, status), records a refused request with status 200 like
-any answer, and Voitta Desktop adds no marker for it in the menu or the viewer.
-What differs by account is what Claude Code receives, and so what its switch
-can do:
+another account. The one request it sends again by itself is a provider's error
+for too many images (above), which is not a refusal. The routing journal, which
+has one line per request (account, model asked, model sent, status), records a
+refused request with status 200 like any answer, and Voitta Desktop adds no
+marker for it in the menu or the viewer. What differs by account is what Claude
+Code receives, and so what its switch can do:
 
 | Account | What Claude Code receives | What follows in Claude Code 2.1.333 |
 |---|---|---|
