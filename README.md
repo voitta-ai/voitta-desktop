@@ -110,8 +110,9 @@ can do:
 - If the first request of a session is flagged, try `claude --safe-mode` to see
   whether your customizations trigger it.
 
-Checked on 2026-12-04 with Claude Code 2.1.333, Voitta Desktop's own proxy and
-fake upstreams. What Claude Code does is Anthropic's behavior and may change.
+Checked on 2026-12-04 with Claude Code 2.1.333 and Voitta Desktop 0.2.9, started
+headless on a scratch home, against fake upstreams. What Claude Code does is
+Anthropic's behavior and may change.
 `r-d/refusal-edit` is a separate experiment, not shipped, that puts a refused
 prompt back in the input box; it doesn't switch models.
 
@@ -418,11 +419,11 @@ move it, with the exception below):
 - `cache/tools/` — Cached MCP tool listings (resilience)
 - `jira.env` — Auto-generated for the mcp-atlassian subprocess
 
-The exception: the per-conversation dumps (`conv_*.json`), the rejected-request
-dumps (`fail_*.json`) and the MCP subprocess logs (`mcp-<id>.log`) are always
-written to `~/.voitta-desktop/logs/`, whatever `VOITTA_DESKTOP_HOME` is. The
-deletion described next looks only in the `logs/` of the home it runs with, so
-with `VOITTA_DESKTOP_HOME` set those dumps stay until a restart without it.
+The exception: the per-conversation dumps (`conv_*.json`) and the
+rejected-request dumps (`fail_*.json`) are always written to
+`~/.voitta-desktop/logs/`, whatever `VOITTA_DESKTOP_HOME` is. The deletion
+described next looks only in the `logs/` of the home it runs with, so with
+`VOITTA_DESKTOP_HOME` set those dumps stay until a restart without it.
 
 Every restart deletes the previous runs' conversations: the request JSONL,
 the per-conversation and rejected-request dumps, and the object store.
