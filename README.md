@@ -11,6 +11,7 @@ The dog in your menu bar shows the active conversation count. Click it for auth 
 
 - [Features](#features)
   - [A model account per window](#a-model-account-per-window)
+  - [When a model refuses](#when-a-model-refuses)
   - [See what Claude Code sends](#see-what-claude-code-sends)
   - [Stored conversations](#stored-conversations)
   - [One MCP endpoint for your tools](#one-mcp-endpoint-for-your-tools)
@@ -41,17 +42,77 @@ login (**As is**). Voitta Desktop can answer them from other accounts:
 
 - Claude and ChatGPT subscriptions (browser login, or a link + code for
   someone else's account) and API-key providers (DeepSeek, Mistral, OpenAI,
-  Venice, any Anthropic- or OpenAI-compatible endpoint). Non-Anthropic
-  providers are translated to and from the Anthropic Messages API.
+  Venice, any Anthropic- or OpenAI-compatible endpoint). ChatGPT and the
+  OpenAI-style providers (Mistral, OpenAI, Venice) are translated to and from
+  the Anthropic Messages API. Claude and the Anthropic-compatible providers
+  (DeepSeek) already speak it, so their requests are forwarded in that format.
 - Each window picks its own account with `/llm`. The others use the default.
 - Claude Code's background (Haiku) requests can go to another account.
 - When a provider refuses a request for holding too many images and names its
   limit, Voitta Desktop trims to that limit, sends the request again once and
   remembers the limit.
 - Requests still pass every optimizer first. There is no fallback: a failing
-  account returns its error to Claude Code.
+  account returns its error to Claude Code, and a refused request is not sent
+  to another account (see [When a model refuses](#when-a-model-refuses)).
 
 Setup: [LLM accounts](#4-llm-accounts-optional). See `llmgw/__init__.py`.
+
+### When a model refuses
+
+Some Claude models run safety classifiers that can decline a request.
+Anthropic's list includes Fable, Opus 5, Opus 5.5, Sonnet 5.5 and Haiku 5.5. A
+refusal is not an error: the API answers with HTTP 200 and
+`stop_reason: "refusal"`, and `stop_details.category` names the policy area
+(`cyber`, `bio` and others) or is `null`. Benign security and biology work can
+trip it, and so can the first request of a session, which carries `CLAUDE.md`
+and git status. See Anthropic's
+[Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback).
+
+**What Claude Code does.** Claude Code 2.1.219 or later can switch a flagged
+request to a fallback model, which depends on the model that refused and the
+category. Some combinations have none, such as biology on Sonnet 5.5 or Opus 5,
+and the turn then ends with an error. Claude Code shows a notice and stays on the
+fallback model. **Switch models when a message is flagged** in `/config` lets
+you decide each time. See [Automatic model fallback](https://code.claude.com/docs/en/model-config#automatic-model-fallback).
+In the check described at the end of this section, Claude Code sent the refused
+request once more on the same model, with a note that the response was stopped,
+before it switched or gave up.
+
+**What Voitta Desktop does.** It never retries a refusal and never sends one to
+another account. The routing journal, which has one line per request (account,
+model asked, model sent, status), records a refused request with status 200 like
+any answer, and Voitta Desktop adds no marker for it in the menu or the viewer.
+What differs by account is what Claude Code receives, and so what its switch
+can do:
+
+| Account | What Claude Code receives | What follows in Claude Code |
+|---|---|---|
+| As is, Claude (subscription) | The refusal as the API sent it, category included. | Its switch works: the fallback model's name goes upstream unchanged. |
+| Anthropic-compatible (DeepSeek, other) | The upstream's answer as it is. | If the upstream's refusal carries a category and Claude Code switches, Voitta Desktop replaces every Claude name except Haiku with the account's Main model, so the same model is asked again. The final error names a Claude model that did not answer. |
+| OpenAI-compatible (Mistral, OpenAI, Venice, other) | A `content_filter` finish becomes a refusal with no category. Nothing else counts as one. | No switch: with no category, Claude Code ended the turn with an error that names the Claude model it asked for, not the one that answered. |
+| ChatGPT (subscription) | An empty answer that ended normally. A refusal item, or an incomplete response with reason `content_filter`, is not translated. | Not tested. |
+
+**What we recommend.**
+
+- Don't push on in the refused conversation. Press Esc twice or run `/rewind`
+  to a checkpoint before the flagged turn, then reword the prompt or take
+  another approach. Sending the same request to the same model usually earns
+  another refusal.
+- To get another model's answer, pick another account for the window with
+  `/llm` and send the prompt again. The next request goes there with the
+  conversation as Claude Code holds it. Voitta Desktop never does this for you.
+  The model an account uses is its Main model, set in Settings → **LLMs**.
+- On As is and Claude accounts, leave Claude Code's switch on. On an
+  Anthropic-compatible account it can only repeat the same model: start that
+  window with `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` to skip it. Claude Code
+  still sends the refused request once more first.
+- If the first request of a session is flagged, try `claude --safe-mode` to see
+  whether your customizations trigger it.
+
+Checked on 2026-12-04 with Claude Code 2.1.333, Voitta Desktop's own proxy and
+fake upstreams. What Claude Code does is Anthropic's behavior and may change.
+`r-d/refusal-edit` is a separate experiment, not shipped, that puts a refused
+prompt back in the input box; it doesn't switch models.
 
 ### See what Claude Code sends
 
