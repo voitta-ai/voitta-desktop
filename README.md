@@ -27,6 +27,7 @@ The dog in your menu bar shows the active conversation count. Click it for auth 
 - [What you see in the menu bar](#what-you-see-in-the-menu-bar)
 - [Config storage](#config-storage)
 - [MCP subprocess dependencies](#mcp-subprocess-dependencies)
+- [Linux](#linux)
 - [License](#license)
 
 ## Features
