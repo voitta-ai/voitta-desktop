@@ -143,11 +143,16 @@ turning the optimizer on cost more, not less:
 - A live 8-prompt task (2026-12-01, 5 runs each way), on the same optimizer
   code as v0.2.7: a run cost 2.7 times as much, $0.50 against $0.18 by Claude
   Code's estimate.
+- A live task of 55 commands in one prompt (2026-12-01, one run each way), on
+  the same optimizer code as v0.2.7. The trimming inside the run fired after 30
+  and 50 tool results. The run with the optimizer cost 16% more, $1.33 against
+  $1.15 by Claude Code's estimate, and 24% more without the first request (the
+  run without the optimizer wrote it to the cache, the other read it).
 
-Neither covers the trimming inside long agent runs. The savings figure in
-Settings → Info prices removed tokens at the cache-read rate and doesn't count
-the extra writes. To turn the optimizer off, untick **Optimize context** in
-the menu or in Settings.
+The last is one run each way, so it shows a direction, not a spread. The
+savings figure in Settings → Info prices removed tokens at the cache-read rate
+and doesn't count the extra writes. To turn the optimizer off, untick
+**Optimize context** in the menu or in Settings.
 
 ## Setup
 
