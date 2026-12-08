@@ -217,13 +217,19 @@ turning the optimizer on cost more, not less:
 - A live 8-prompt task (2026-12-01, 5 runs each way), on the same optimizer
   code as v0.2.7: a run cost 2.7 times as much, $0.498 against $0.183 by Claude
   Code's estimate (means).
-- A live task of 55 commands in one prompt (2026-12-01, one run each way), on
-  the same optimizer code as v0.2.7. The trimming inside the run fired after 30
-  and 50 tool results. The run with the optimizer cost 16% more, $1.33 against
-  $1.15 by Claude Code's estimate, and 24% more without the first request (the
-  run without the optimizer wrote it to the cache, the other read it).
+- A live task of 55 commands in one prompt, run as three pairs with one run
+  each way per pair: on 2026-12-01 with Claude Code 2.1.333, and twice on
+  2026-12-07 with 2.1.337, the second time on the v0.2.9 release. It is the
+  same task each time, so these are one result repeated, not three independent
+  ones. The optimizer code is the same in all three pairs (v0.2.7's and
+  v0.2.9's are identical). The trimming inside the run fired after 30 and 50
+  tool results every time. The runs with the optimizer cost 16%, 14% and 19%
+  more, $1.33 against $1.15, $1.35 against $1.18 and $1.36 against $1.15 by
+  Claude Code's estimate, and 24%, 20% and 23% more without the first request
+  (the two runs of a pair cached it differently).
 
-The last is one run each way, so it shows a direction, not a spread. The
+Each pair is one run each way, so this task shows a direction and a range, not
+a spread. The
 savings figure in Settings → Info prices removed tokens at the cache-read rate
 and doesn't count the extra writes. That is why the optimizer is off by
 default. To turn it on, tick **Optimize context** in the menu or in Settings;
