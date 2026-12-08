@@ -1,17 +1,17 @@
 {
-  "version": "0.1.0.102",
-  "published_at": 1796690267.6082711,
-  "commit": "edec5a9",
+  "version": "0.1.0.106",
+  "published_at": 1796693837.5617611,
+  "commit": "ffb31eb",
   "branch": "master",
   "extension": {
-    "file": "voitta-browser-extension-0.1.0.102.zip",
-    "sha256": "dc22842a979bea9751b0d9650c941e4ed1f1d77aabe9911caad49bea629f51dc",
-    "size": 346015,
+    "file": "voitta-browser-extension-0.1.0.106.zip",
+    "sha256": "36216d89bc6a1f4ccf5a38c7f255866771a713f014c8d6fe6a78d4115d4ebf5d",
+    "size": 362888,
     "min_chrome": "125"
   },
   "connector": {
-    "file": "voitta_browser-0.1.0.102-py3-none-any.whl",
-    "sha256": "a7a7b5e7cd2afe3e012dc87641ff1e4cf27f278bd2eb8cb98742403fa7d96b17",
-    "size": 67606
+    "file": "voitta_browser-0.1.0.106-py3-none-any.whl",
+    "sha256": "7ddf9f9681c8a543851af6f9932862e3fd84c629bad2ea025c0096247f2573b6",
+    "size": 69943
   }
 }
