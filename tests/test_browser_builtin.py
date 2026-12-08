@@ -58,8 +58,8 @@ def test_the_entry_serves_voitta_browsers_own_tools_under_its_prefix():
     backend = browser.BuiltinBrowser({"kind": "voitta_browser", "prefix": "Val"}, app, browser.Agents(app=None))
     names = backend.mount(server)
     ours = _defs(server)
-    assert sorted(ours) == sorted(names) and len(names) == 22 and all(n.startswith("Val_browser_") for n in names)
-    assert app._mcp_tools["Val"] == sorted(names) and backend.peek_cached() == 22
+    assert sorted(ours) == sorted(names) and len(names) == 24 and all(n.startswith("Val_browser_") for n in names)
+    assert app._mcp_tools["Val"] == sorted(names) and backend.peek_cached() == 24
     assert "You are driving a real Chrome browser" in app._mcp_upstream_instructions["Val"]
     for f in build_tools(Link(client={"label": "x"})):
         mine = ours[f"Val_{f.__name__}"]
