@@ -7,7 +7,7 @@
 [tool.briefcase]
 project_name = "Voitta Desktop"
 bundle = "ai.voitta"
-version = "0.2.11"
+version = "0.2.12"
 url = "https://voitta.ai"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -79,7 +79,7 @@ requires = [
     # in vendor/voitta-browser/, put there by scripts/vendor_voitta_browser.sh,
     # which also rewrites this line. Its core needs nothing else; the wheel's
     # [mcp] extra is not installed (fastmcp brings its own, older mcp).
-    "./vendor/voitta-browser/voitta_browser-0.1.0.101-py3-none-any.whl",
+    "./vendor/voitta-browser/voitta_browser-0.1.0.102-py3-none-any.whl",
 
     # macOS native UI bindings
     "pyobjc-framework-Cocoa>=10.0",
