@@ -67,7 +67,7 @@ def main() -> None:
         cmd += ["--disallowedTools", ",".join(task["disallowed_tools"])]
 
     meta = {"label": args.label, "task": task["name"], "model": task.get("model", "sonnet"),
-            "optimizer_enabled": cfg.get("optimizer", {}).get("enabled", True),
+            "optimizer_enabled": cfg.get("optimizer", {}).get("enabled", False),
             "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     print(json.dumps(meta), flush=True)
 

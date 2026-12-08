@@ -352,7 +352,7 @@ class SettingsWindowMixin:
         self.claude_link_armed = claude_link_armed(new_config)
 
         opt_cfg = new_config.get("optimizer", {})
-        self._optimizer_pipeline.enabled = bool(opt_cfg.get("enabled", True))
+        self._optimizer_pipeline.enabled = bool(opt_cfg.get("enabled", False))
         self._optimizer_pipeline.haiku_only = bool(opt_cfg.get("haiku_only", False))
 
         bash_cfg = new_config.get("bash", {})
