@@ -2,7 +2,7 @@
 
 macOS menu bar app (and, on Linux, a terminal or headless app) that fuses two proxies into a single application:
 
-- **LLM Proxy** (port 18900) — intercepts Claude API calls, routes each Claude Code window to a model account, tracks conversations, optimizes context
+- **LLM Proxy** (port 18900) — intercepts Claude API calls, routes each Claude Code window to a model account, tracks conversations, optionally optimizes context
 - **MCP Auth Proxy** (port 18765) — unified FastMCP endpoint that aggregates RAG, Google Workspace, Jira and other MCP servers with automatic OAuth2 token injection, plus a built-in browser
 
 The dog in your menu bar shows the active conversation count. Click it for auth status on top, then the LLM proxy and a conversation count that opens the Session Explorer.
@@ -195,8 +195,8 @@ Setup: [Voitta Browser](#5-voitta-browser-optional).
 
 ### Context optimizer
 
-On by default. It rewrites older content in the requests sent to the model;
-Claude Code's own transcript is untouched.
+Off by default. Once on, it rewrites older content in the requests sent to the
+model; Claude Code's own transcript is untouched.
 
 - Old tool results, large old tool-call arguments and old images become
   references that the model can fetch back with `get_vt_object` until Voitta
@@ -225,8 +225,9 @@ turning the optimizer on cost more, not less:
 
 The last is one run each way, so it shows a direction, not a spread. The
 savings figure in Settings → Info prices removed tokens at the cache-read rate
-and doesn't count the extra writes. To turn the optimizer off, untick
-**Optimize context** in the menu or in Settings.
+and doesn't count the extra writes. That is why the optimizer is off by
+default. To turn it on, tick **Optimize context** in the menu or in Settings;
+settings you saved earlier are kept.
 
 ## Setup
 

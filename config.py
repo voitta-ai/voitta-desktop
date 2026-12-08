@@ -214,7 +214,9 @@ def _default_config() -> dict:
             "redirect_port": int(os.environ.get("OAUTH_REDIRECT_PORT", "53214")),
         },
         "optimizer": {
-            "enabled": True,
+            # Off by default: in every benchmark so far the optimizer raised the
+            # bill (cache rewrites), see issue #5.
+            "enabled": False,
             "haiku_only": False,
         },
         "bash": {

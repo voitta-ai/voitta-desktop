@@ -211,7 +211,7 @@ class AppBase(MCPLifecycleMixin):
                 self._image_optimizer,
                 self._thinking_optimizer,
             ],
-            enabled=bool(opt_cfg.get("enabled", True)),
+            enabled=bool(opt_cfg.get("enabled", False)),
             haiku_only=bool(opt_cfg.get("haiku_only", False)),
             tracker=self._tracker,
         )
