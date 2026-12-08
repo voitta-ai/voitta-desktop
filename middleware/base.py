@@ -14,6 +14,8 @@ class ProxyRequest:
     headers: dict
     body: bytes
     _json: dict | None = field(default=None, repr=False)
+    # Host that answered (set by the proxy once the upstream responds).
+    answered_by: str = ""
 
     @property
     def json(self) -> dict | None:

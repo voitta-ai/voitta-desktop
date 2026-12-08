@@ -313,7 +313,8 @@ class StatusBar(Static):
     """Bottom status line: savings, cache hit rate, arm status, backends."""
 
     def refresh_stats(self, app_ref: "TUIApp") -> None:
-        savings = getattr(app_ref._optimizer_pipeline, "total_savings_usd", 0) or 0
+        from savings.summary import short_line, summary
+        savings = short_line(summary(getattr(app_ref, "_ledger", None)))
         convs = list(app_ref._tracker.conversations.values())
         total_in = sum(c.input_tokens + c.cache_read_input_tokens for c in convs)
         total_cr = sum(c.cache_read_input_tokens for c in convs)
@@ -329,7 +330,7 @@ class StatusBar(Static):
             and (app_ref._mcp_tools.get((s.get("prefix") or "").strip()) or [])
         ])
         self.update(
-            f"  💰 ${savings:.3f} saved  "
+            f"  💰 optimizer {savings}  "
             f"📊 {cache_pct}% cache  "
             f"🔗 {arm}  "
             f"⚙ {backends} backend(s) active  "

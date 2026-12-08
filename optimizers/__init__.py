@@ -42,27 +42,6 @@ def tool_call_cut(messages: list, keep: int = TOOL_CALL_KEEP, block: int = TOOL_
     n = (len(rounds) - keep) // block * block
     return rounds[n] if n > 0 else None
 
-# Per-million token pricing by model family.
-# Stripped tokens would, in steady state, have been served as cache reads
-# (not fresh input) — Anthropic prices cache reads at 10% of input. We use
-# the cache-read rate so displayed savings reflect the realistic avoided
-# cost, not a 10x-inflated figure priced at full input rate.
-_CACHE_READ_PRICE_PER_M = {
-    "opus": 1.50,
-    "sonnet": 0.30,
-    "haiku": 0.08,
-}
-
-
-def model_family(model: str) -> str:
-    """Map a model ID like 'claude-sonnet-4-20250514' to a family key."""
-    m = model.lower()
-    for family in ("opus", "sonnet", "haiku"):
-        if family in m:
-            return family
-    return "sonnet"
-
-
 def image_tokens(item: dict) -> int:
     """Estimate token count for an image using Anthropic's formula: (w*h)/750."""
     src = item.get("source", {})
@@ -210,8 +189,9 @@ def validate_tool_pairing(messages: list) -> list[str]:
 class BaseOptimizer(Middleware):
     """Base class for context optimizers.
 
-    Subclasses implement `_optimize()` to modify messages and return tokens saved.
-    Common infrastructure: turn-boundary detection, per-model savings tracking.
+    Subclasses implement `_optimize()` to modify messages. Common
+    infrastructure: turn-boundary detection. What the optimizers cost or save
+    is measured from billed usage by the savings ledger (savings/), not here.
 
     Each subclass should set `chart_key` to the turn-data field it strips
     (e.g. "image", "bash", "thinking").  The pipeline uses this to tell
@@ -237,19 +217,10 @@ class BaseOptimizer(Middleware):
         # Content a human put in a message (a pasted image) is only stripped
         # below it, never by the tool-call window.
         self._human_threshold = 0
-        self.tokens_saved: dict[str, int] = {}
         # Populated by _optimize(): tool_use_id → chars stripped
         self.last_stripped_ids: dict[str, int] = {}
         # For thinking blocks: msg_index → chars stripped
         self.last_stripped_msg_indices: dict[int, int] = {}
-
-    @property
-    def total_savings_usd(self) -> float:
-        total = 0.0
-        for family, tokens in self.tokens_saved.items():
-            price = _CACHE_READ_PRICE_PER_M.get(family, 0.30)
-            total += tokens / 1_000_000 * price
-        return total
 
     @staticmethod
     def _is_human_input(msg: dict) -> bool:
@@ -297,7 +268,6 @@ class BaseOptimizer(Middleware):
         if not body or not body.get("messages"):
             return request
 
-        model = body.get("model", "")
         messages = body["messages"]
 
         self.last_stripped_ids = {}
@@ -313,7 +283,7 @@ class BaseOptimizer(Middleware):
 
         # Work on a copy so earlier middlewares keep the original
         messages = list(messages)
-        tokens_removed = self._optimize(messages, threshold)
+        self._optimize(messages, threshold)
 
         # Send whatever _optimize changed, even when it rounds to 0 tokens.
         # Dropping a sub-token edit (BashCompressor trimming whitespace) means
@@ -321,20 +291,20 @@ class BaseOptimizer(Middleware):
         # request, once the total reaches a token. That rewrites the prompt
         # cache from that message on (about 88k tokens in one replayed
         # session, #5).
-        if any(a is not b for a, b in zip(messages, body["messages"])):
+        changed = sum(1 for a, b in zip(messages, body["messages"]) if a is not b)
+        if changed:
             request.json = dict(body, messages=messages)
-        if tokens_removed > 0:
-            family = model_family(model)
-            self.tokens_saved[family] = self.tokens_saved.get(family, 0) + tokens_removed
-            logger.info("%s: saved %d tokens (family=%s, cumulative $%.4f)",
-                        self.__class__.__name__, tokens_removed, family, self.total_savings_usd)
+            logger.info("%s: changed %d message(s)", self.__class__.__name__, changed)
 
         return request
 
     def _optimize(self, messages: list, threshold_msg_idx: int) -> int:
-        """Modify messages in-place and return total tokens saved.
+        """Replace changed messages in the list (never mutate one). Only modify
+        messages before threshold_msg_idx.
 
-        Override in subclasses. Only modify messages before threshold_msg_idx.
+        The return value (a rough size of what was removed) is not used for
+        anything; per-item sizes for the chart go in last_stripped_ids and
+        last_stripped_msg_indices.
         """
         raise NotImplementedError
 
@@ -376,17 +346,18 @@ def can_resolve_refs(body: dict) -> bool:
 
 
 class OptimizerPipeline(Middleware):
-    """Runs multiple optimizers in sequence, aggregates savings."""
+    """Runs multiple optimizers in sequence.
+
+    Leaves on the request, for the savings ledger, which messages each
+    optimizer replaced: ``request._optimizer_changes`` = {name: [(index,
+    before, after), ...]}.
+    """
 
     def __init__(self, optimizers: list[BaseOptimizer], enabled: bool = True, haiku_only: bool = False, tracker=None):
         self.optimizers = optimizers
         self.enabled = enabled
         self.haiku_only = haiku_only
         self._tracker = tracker  # optional ref for per-turn stripped_chars stamping
-
-    @property
-    def total_savings_usd(self) -> float:
-        return sum(o.total_savings_usd for o in self.optimizers)
 
     @property
     def active_optimizers(self) -> dict[str, int]:
@@ -552,12 +523,22 @@ class OptimizerPipeline(Middleware):
         if not resolvable:
             logger.debug("No get_vt_object tool in request: skipping "
                          "reference-emitting optimizers")
+        changes: dict[str, list] = {}
         for o in self.optimizers:
             if o.emits_refs and not resolvable:
                 o.last_stripped_ids = {}
                 o.last_stripped_msg_indices = {}
                 continue
+            before = (request.json or {}).get("messages") or []
             request = await o.on_request(request)
+            after = (request.json or {}).get("messages") or []
+            if after is not before and len(after) == len(before):
+                replaced = [(i, b, a) for i, (b, a) in enumerate(zip(before, after)) if a is not b]
+                if replaced:
+                    changes[type(o).__name__] = replaced
+            elif after is not before:
+                changes[type(o).__name__] = [(-1, None, None)]   # changed the message count
+        request._optimizer_changes = changes
 
         # Post-optimization check. If we introduced problems that weren't
         # there before, that's our bug — log loudly with the diff. This fires

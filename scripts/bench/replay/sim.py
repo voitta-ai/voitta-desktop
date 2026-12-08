@@ -35,8 +35,6 @@ from rebuild import requests  # noqa: E402
 
 LOOKBACK = 20
 TTL_S = {"5m": 300, "1h": 3600}
-WRITE_MULT = {"5m": 1.25, "1h": 2.0}
-READ_MULT = 0.1
 CHARS_PER_TOKEN = float(os.environ.get("CPT", "2.5"))
 
 
@@ -220,19 +218,24 @@ def run(mode, path):
             warm = False
         inp, read, write = cache.request(blocks, now)
         a = actual.get(r["id"], {})
-        rows.append({"ts": r["ts"], "inp": inp, "read": read, "w5": write["5m"], "w1": write["1h"],
+        rows.append({"ts": r["ts"], "model": r["model"], "inp": inp, "read": read, "w5": write["5m"], "w1": write["1h"],
                      "a_inp": a.get("input_tokens"), "a_read": a.get("cache_read_input_tokens"),
                      "a_write": a.get("cache_creation_input_tokens"), "cold": COLD["now"]})
-    claimed = sum(sum(o.tokens_saved.values()) for o in pipe.optimizers)
-    return rows, claimed
+    return rows
 
 
-def units(r):
-    return r["inp"] + r["read"] * READ_MULT + r["w5"] * WRITE_MULT["5m"] + r["w1"] * WRITE_MULT["1h"]
+def usd(r) -> float | None:
+    """Input-side cost of one simulated request at the model's list prices (None: unpriced)."""
+    from pricing.prices import PRICES
+    rates = PRICES.current().rates(r["model"], prompt_tokens=r["inp"] + r["read"] + r["w5"] + r["w1"])
+    if rates is None:
+        return None
+    return (r["inp"] * rates.input + r["read"] * rates.read
+            + r["w5"] * rates.write_5m + r["w1"] * rates.write_1h) / 1e6
 
 
 if __name__ == "__main__":
     mode = sys.argv[1]
     for p in sys.argv[2:]:
-        rows, claimed = run(mode, p)
-        print(json.dumps({"session": os.path.basename(p)[:8], "mode": mode, "claimed": claimed, "rows": rows}))
+        rows = run(mode, p)
+        print(json.dumps({"session": os.path.basename(p)[:8], "mode": mode, "rows": rows}))

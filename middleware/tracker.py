@@ -65,6 +65,9 @@ class ConversationTracker(Middleware):
         # request, before the optimizers changed it; set by Voitta's LLM
         # accounts to keep each window's system prompt and tools. Must not block.
         self.on_context = None
+        # The savings ledger (savings.Ledger), given every finished request.
+        # Its submit() only queues; the work happens on its own thread.
+        self.ledger = None
 
     @staticmethod
     def _first_seed(body: dict) -> str:
@@ -390,6 +393,7 @@ class ConversationTracker(Middleware):
         encoding = pending.get("encoding", "")
         text = decompress(raw, encoding)
         response_blocks, usage, response_chars = parse_sse_blocks(text)
+        self._submit_to_ledger(sid, pending, orig_request, response, body, text)
 
         if response_blocks:
             if turns:
@@ -490,13 +494,37 @@ class ConversationTracker(Middleware):
             except Exception:
                 pass
 
+    def _submit_to_ledger(self, sid, pending, orig_request, response, body, text) -> None:
+        ledger = self.ledger
+        if ledger is None or response.status != 200:
+            return
+        headers = {k.lower(): v for k, v in (response.headers or {}).items()}
+        try:
+            ledger.submit(
+                thread=sid,
+                session=orig_request.headers.get("X-Claude-Code-Session-Id", ""),
+                ts=pending["timestamp"],
+                original=body,
+                sent=orig_request.json or body,
+                response_text=text,
+                content_type=headers.get("content-type", ""),
+                priced=orig_request.answered_by == "api.anthropic.com",
+                mismatch=headers.get("anthropic-thinking-prefix-mismatch", ""),
+                changes=getattr(orig_request, "_optimizer_changes", None) or {},
+            )
+        except Exception:
+            logger.warning("savings ledger submit failed", exc_info=True)
+
     def _dump_conv_debug(self, conv, response_chars: dict):
         # Always write to the user-writable log dir. The previous form,
         # Path(__file__).parent.parent / "logs", resolved to the dev tree
         # when running from source AND to inside the signed .app bundle when
         # running from the installed copy — the latter is read-only and fails
-        # silently. Both paths now converge on ~/.voitta-desktop/logs/.
-        logs_dir = Path.home() / ".voitta-desktop" / "logs"
+        # silently. Both paths now converge on paths.LOG_DIR (~/.voitta-desktop/logs,
+        # or the test run's throwaway folder; a hard-coded home path here made
+        # every test run write into the real logs).
+        import paths
+        logs_dir = paths.LOG_DIR
         logs_dir.mkdir(parents=True, exist_ok=True)
         safe_id = re.sub(r'[^a-zA-Z0-9_-]', '_', conv.id)[:60]
         path = logs_dir / f"conv_{safe_id}.json"

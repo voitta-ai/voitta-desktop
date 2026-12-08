@@ -39,7 +39,7 @@ from WebKit import WKWebView
 
 from config import save_config, claude_link_armed
 from ui.main_thread import on_main_thread
-from optimizers import model_family  # used by _collect_info_state
+from savings.summary import summary as savings_summary
 from ui.chart import _safe_json
 from ui._native import (
     _notify, _show_modal, _FocusTrigger, _InfoTicker, _SettingsTitleObserver,
@@ -431,7 +431,7 @@ class SettingsWindowMixin:
             for c in convs:
                 model = getattr(c, "model", None) or getattr(c, "last_model", None)
                 if model:
-                    current_model = model_family(model)
+                    current_model = model
                     break
         except Exception:
             pass
@@ -514,7 +514,7 @@ class SettingsWindowMixin:
             "mcp_proxy": {"port": self.mcp_proxy_port},
             "optimizer_enabled": bool(self._optimizer_pipeline.enabled),
             "upstream_host": upstream_host,
-            "savings_usd": float(self._optimizer_pipeline.total_savings_usd),
+            "savings": savings_summary(getattr(self, "_ledger", None)),
             "backends": backends,
         }
 
@@ -568,9 +568,8 @@ class SettingsWindowMixin:
             else is preserved)
           - if the plan inherits an upstream URL from Claude's existing
             ANTHROPIC_BASE_URL, also writes our llm_proxy.upstream_url
-            to apps.json and applies it to the live proxy (requires a
-            restart for the new upstream to take effect — we surface this
-            in the popup, then ship the value).
+            to apps.json and switches the live proxy to it at once (a
+            stale Voitta URL saved there is replaced by Anthropic's).
           - re-injects _setClaudeLinkState into the open settings webview
             so the button label flips immediately.
         """
@@ -626,8 +625,7 @@ class SettingsWindowMixin:
         import claude_setup
         result = claude_setup.apply_link_plan(self, plan)
         if result.upstream_changed_to:
-            _notify("Voitta Desktop", "Upstream URL updated",
-                    "Restart Voitta Desktop for the new upstream to take effect.")
+            _notify("Voitta Desktop", "Upstream URL updated", result.upstream_changed_to)
         push = getattr(self, "_push_actions", None)
         if push:
             push()

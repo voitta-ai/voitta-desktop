@@ -1,0 +1,307 @@
+{
+ "url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+ "fetched_at": 1796699171.4799273,
+ "us_multiplier": 1.1,
+ "models": {
+  "claude-fable-5-2": {
+   "standard": {
+    "input": 8.0,
+    "write_5m": 10.0,
+    "write_1h": 16.0,
+    "read": 0.2,
+    "output": 40.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": {
+    "input": 16.0,
+    "write_5m": 20.0,
+    "write_1h": 32.0,
+    "read": 0.4,
+    "output": 80.0
+   }
+  },
+  "claude-mythos-5-2": {
+   "standard": {
+    "input": 8.0,
+    "write_5m": 10.0,
+    "write_1h": 16.0,
+    "read": 0.2,
+    "output": 40.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": {
+    "input": 16.0,
+    "write_5m": 20.0,
+    "write_1h": 32.0,
+    "read": 0.4,
+    "output": 80.0
+   }
+  },
+  "claude-fable-5-1": {
+   "standard": {
+    "input": 10.0,
+    "write_5m": 12.5,
+    "write_1h": 20.0,
+    "read": 0.25,
+    "output": 50.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-mythos-5-1": {
+   "standard": {
+    "input": 10.0,
+    "write_5m": 12.5,
+    "write_1h": 20.0,
+    "read": 0.25,
+    "output": 50.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-fable-5": {
+   "standard": {
+    "input": 10.0,
+    "write_5m": 12.5,
+    "write_1h": 20.0,
+    "read": 1.0,
+    "output": 50.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-mythos-5": {
+   "standard": {
+    "input": 10.0,
+    "write_5m": 12.5,
+    "write_1h": 20.0,
+    "read": 1.0,
+    "output": 50.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-5-5": {
+   "standard": {
+    "input": 4.0,
+    "write_5m": 5.0,
+    "write_1h": 8.0,
+    "read": 0.2,
+    "output": 20.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": {
+    "input": 8.0,
+    "write_5m": 10.0,
+    "write_1h": 16.0,
+    "read": 0.4,
+    "output": 40.0
+   }
+  },
+  "claude-opus-5": {
+   "standard": {
+    "input": 5.0,
+    "write_5m": 6.25,
+    "write_1h": 10.0,
+    "read": 0.5,
+    "output": 25.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": {
+    "input": 10.0,
+    "write_5m": 12.5,
+    "write_1h": 20.0,
+    "read": 1.0,
+    "output": 50.0
+   }
+  },
+  "claude-opus-4-8": {
+   "standard": {
+    "input": 5.0,
+    "write_5m": 6.25,
+    "write_1h": 10.0,
+    "read": 0.5,
+    "output": 25.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-4-7": {
+   "standard": {
+    "input": 5.0,
+    "write_5m": 6.25,
+    "write_1h": 10.0,
+    "read": 0.5,
+    "output": 25.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-4-6": {
+   "standard": {
+    "input": 5.0,
+    "write_5m": 6.25,
+    "write_1h": 10.0,
+    "read": 0.5,
+    "output": 25.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-4-5": {
+   "standard": {
+    "input": 5.0,
+    "write_5m": 6.25,
+    "write_1h": 10.0,
+    "read": 0.5,
+    "output": 25.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-4-1": {
+   "standard": {
+    "input": 15.0,
+    "write_5m": 18.75,
+    "write_1h": 30.0,
+    "read": 1.5,
+    "output": 75.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-opus-4": {
+   "standard": {
+    "input": 15.0,
+    "write_5m": 18.75,
+    "write_1h": 30.0,
+    "read": 1.5,
+    "output": 75.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-sonnet-5-5": {
+   "standard": {
+    "input": 2.0,
+    "write_5m": 2.5,
+    "write_1h": 4.0,
+    "read": 0.1,
+    "output": 10.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-sonnet-5": {
+   "standard": {
+    "input": 2.0,
+    "write_5m": 2.5,
+    "write_1h": 4.0,
+    "read": 0.2,
+    "output": 10.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-sonnet-4-6": {
+   "standard": {
+    "input": 3.0,
+    "write_5m": 3.75,
+    "write_1h": 6.0,
+    "read": 0.3,
+    "output": 15.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-sonnet-4-5": {
+   "standard": {
+    "input": 3.0,
+    "write_5m": 3.75,
+    "write_1h": 6.0,
+    "read": 0.3,
+    "output": 15.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-sonnet-4": {
+   "standard": {
+    "input": 3.0,
+    "write_5m": 3.75,
+    "write_1h": 6.0,
+    "read": 0.3,
+    "output": 15.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  },
+  "claude-haiku-5-5": {
+   "standard": {
+    "input": 0.1,
+    "write_5m": 0.125,
+    "write_1h": 0.2,
+    "read": 0.01,
+    "output": 0.5
+   },
+   "long": {
+    "input": 0.5,
+    "write_5m": 0.625,
+    "write_1h": 1.0,
+    "read": 0.05,
+    "output": 2.5
+   },
+   "long_threshold": 100000,
+   "fast": null
+  },
+  "claude-haiku-4-5": {
+   "standard": {
+    "input": 1.0,
+    "write_5m": 1.25,
+    "write_1h": 2.0,
+    "read": 0.1,
+    "output": 5.0
+   },
+   "long": null,
+   "long_threshold": null,
+   "fast": null
+  }
+ },
+ "context_windows": {
+  "claude-fable-5": 1000000,
+  "claude-fable-5-1": 1000000,
+  "claude-fable-5-2": 1000000,
+  "claude-haiku-4-5": 200000,
+  "claude-haiku-5-5": 1000000,
+  "claude-mythos-5": 1000000,
+  "claude-mythos-5-1": 1000000,
+  "claude-mythos-5-2": 1000000,
+  "claude-opus-4-6": 1000000,
+  "claude-opus-4-7": 1000000,
+  "claude-opus-4-8": 1000000,
+  "claude-opus-5": 1000000,
+  "claude-opus-5-5": 1000000,
+  "claude-sonnet-4-6": 1000000,
+  "claude-sonnet-5": 1000000,
+  "claude-sonnet-5-5": 1000000
+ }
+}
