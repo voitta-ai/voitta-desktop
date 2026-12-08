@@ -229,11 +229,19 @@ turning the optimizer on cost more, not less:
   (the two runs of a pair cached it differently).
 
 Each pair is one run each way, so this task shows a direction and a range, not
-a spread. The
-savings figure in Settings → Info prices removed tokens at the cache-read rate
-and doesn't count the extra writes. That is why the optimizer is off by
-default. To turn it on, tick **Optimize context** in the menu or in Settings;
-settings you saved earlier are kept.
+a spread. That is why the optimizer is off by default. To turn it on, tick
+**Optimize context** in the menu or in Settings; settings you saved earlier
+are kept.
+
+While it is on, Settings → Info shows what it actually did to the bill over
+the last 7 days, measured from the usage Anthropic reports for each request:
+the cost as billed against the cost of the same requests with nothing removed,
+at the list prices on Anthropic's pricing page (read once at startup). Click
+the figure for the breakdown: cache reads and writes avoided, the cache
+rewrites its trims caused, the cost of fetching content back, and how many
+requests could not be compared and why. A conversation that would already
+have compacted without the optimizer is counted as context gained, not in
+dollars. On a subscription these are estimates of usage, not charges.
 
 ## Setup
 

@@ -11,6 +11,24 @@ import sys
 import tempfile
 from pathlib import Path
 
+# First of all: refuse any write into the real home folder (outside this
+# checkout), whatever was imported before this file ran. See _home_guard.py.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _home_guard  # noqa: E402
+
+_REPO = str(Path(__file__).resolve().parent.parent)
+_GUARD = {"protected": [_home_guard.real_home()], "allowed": [_REPO]}
+_home_guard.install(**_GUARD)
+
+# App code imported before this point (a `-p` plugin, say) has already bound
+# its paths to the real home, and may hold open files there. Don't run at all.
+_early = _home_guard.app_modules_loaded(_REPO)
+if _early:
+    raise SystemExit(
+        "refusing to run: application modules were imported before tests/conftest.py "
+        f"redirected the home folder ({', '.join(sorted(_early)[:5])}). They would use the "
+        "real ~/.voitta-desktop. Don't pass -p plugins that import the app.")
+
 _TMP_HOME = Path(tempfile.mkdtemp(prefix="voitta-desktop-tests-"))
 os.environ["VOITTA_DESKTOP_HOME"] = str(_TMP_HOME)
 # Claude Code's own config too (~/.claude.json, read by llmgw/window_header and
@@ -21,12 +39,22 @@ os.environ["VOITTA_DESKTOP_HOME"] = str(_TMP_HOME)
 _TMP_CLAUDE = _TMP_HOME / "claude-config"
 _TMP_CLAUDE.mkdir()
 os.environ["CLAUDE_CONFIG_DIR"] = str(_TMP_CLAUDE)
+# Python child processes started by tests get the same guard.
+os.environ.update(_home_guard.child_env(str(_TMP_HOME / "_home_guard"), **_GUARD))
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
 
 import paths  # noqa: E402
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Fail the run if any write into the real home folder was refused, even one a test swallowed."""
+    if _home_guard.BLOCKED:
+        lines = "\n".join(f"  {event}: {path}" for event, path in _home_guard.BLOCKED)
+        sys.stderr.write(f"\nREFUSED {len(_home_guard.BLOCKED)} write(s) into the real home folder:\n{lines}\n")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_collection_modifyitems(config, items):

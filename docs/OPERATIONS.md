@@ -472,13 +472,44 @@ rather than the entire history. A 512 MB budget evicts least-recently-read
 rows — images dominate. If the database cannot be opened the store degrades
 to memory-only and logs it, rather than taking the optimizers down.
 
-### Savings accounting
+### Savings accounting (`savings/`, `pricing/`)
 
-`tokens_saved` accrues per model family and is priced at **cache-read rates**
-(opus $1.50 / sonnet $0.30 / haiku $0.08 per Mtok), because in steady state
-the stripped tokens would have been served as cache reads. The total shows in
-Settings → Info and the TUI. A `haiku_only` config flag restricts the whole
-pipeline to Haiku-model requests (cheap experimentation mode).
+What the optimizer does to the bill is measured, not estimated from what it
+removed. The tracker hands every finished `/v1/messages` request to the
+ledger (`savings/ledger.py`), which records it on its own thread into
+`~/.voitta-desktop/savings.db`: the billed usage (input, cache read, 1h/5m
+cache writes, output, speed, region), whether api.anthropic.com answered, and
+the sizes of what was removed — original body minus sent body, measured on
+each request, never accumulated. Text is sized in characters, images in
+pixels after the API's resize, thinking in the tokens billed when the model
+wrote it.
+
+Reports (`savings/report.py`) are built from those rows when the UI asks, so
+prices and the size-to-token conversion apply to the whole history:
+
+- **Conversion.** On ordinary requests (cache hit, nothing trimmed, one reply
+  appended) the billed prompt grows by exactly the appended content, so
+  characters, pixels and reply tokens per token are fitted per model by least
+  squares (`savings/fit.py`); the fit's covariance gives the ± on the totals.
+- **Off cost.** Each request is priced again with the removed content put
+  back and fetched-back content taken out, following the cache rules: a hit
+  would have read everything previously cached; a cold request would have
+  written it. `net = off − on`, split into reads avoided, writes avoided,
+  cache rewrites caused, fetch-backs and price tiers, which add up to net
+  exactly.
+- **Not compared, and counted with the reason:** requests not answered by
+  Anthropic or of a model/region the price table lacks; cache misses with no
+  trim to explain them; requests after the client rewrote history (until the
+  next compaction); anything whose removed content has no known size; and
+  requests past the point where the conversation would already have compacted
+  without the optimizer (counted as context gained instead).
+
+Prices (`pricing/prices.py`) are read once at startup from
+`platform.claude.com/docs/en/about-claude/pricing.md`, with the last good copy
+in `~/.voitta-desktop/cache/prices.json` and `pricing/snapshot.json` (generated
+by `scripts/update_price_snapshot.py`) as fallbacks. A model the table lacks is
+unpriced, never priced as another model. A `haiku_only` config flag restricts
+the whole pipeline to Haiku-model requests (cheap experimentation mode).
 
 ---
 

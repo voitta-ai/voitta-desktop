@@ -42,11 +42,15 @@ class AnthropicProxy:
         # or its "As is", leaves every request on the path below unchanged.
         self.llm = llm
         self.port = port
-        self.upstream_url = (upstream_url or DEFAULT_UPSTREAM_URL).rstrip("/")
-        self._upstream_host = urlparse(self.upstream_url).netloc
+        self.set_upstream(upstream_url)
         self._session: ClientSession | None = None
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
+
+    def set_upstream(self, upstream_url: str | None) -> None:
+        """Where "as is" requests go. Safe while running: each request reads it afresh."""
+        self.upstream_url = (upstream_url or DEFAULT_UPSTREAM_URL).rstrip("/")
+        self._upstream_host = urlparse(self.upstream_url).netloc
 
     async def start(self):
         """Start the proxy server."""
@@ -138,6 +142,8 @@ class AnthropicProxy:
 
             if routed is not None:
                 upstream_resp = routed
+                proxy_req.answered_by = ((decision.entry.get("upstream") or {}).get("host")
+                                         or decision.entry.get("provider") or "router")
                 logger.debug("LLM %s -> %s via %s (%d)", proxy_req.path.split("?")[0],
                              decision.entry.get("account"), decision.entry.get("route"), routed.status)
             else:
@@ -169,6 +175,7 @@ class AnthropicProxy:
                     return web.Response(status=502, text=f"Upstream error: {e}")
                 if decision:
                     decision.as_is_done(upstream_resp.status, self._upstream_host)
+                proxy_req.answered_by = self._upstream_host
 
             resp_headers = {k: v for k, v in upstream_resp.headers.items() if k.lower() not in HOP_BY_HOP}
             proxy_resp = ProxyResponse(status=upstream_resp.status, headers=resp_headers)
@@ -216,7 +223,8 @@ class AnthropicProxy:
         raises — diagnostics must not take down the proxy path.
         """
         try:
-            logs_dir = Path.home() / ".voitta-desktop" / "logs"
+            import paths
+            logs_dir = paths.LOG_DIR      # ~/.voitta-desktop/logs, or the test run's throwaway folder
             logs_dir.mkdir(parents=True, exist_ok=True)
 
             try:

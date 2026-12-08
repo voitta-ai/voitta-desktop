@@ -428,6 +428,30 @@
     text-anchor: end;
     filter: drop-shadow(0 0 6px rgba(48, 209, 88, 0.6));
   }
+  .info-svg .saved-value.cost {
+    fill: #ff453a;
+    filter: drop-shadow(0 0 6px rgba(255, 69, 58, 0.6));
+  }
+  .info-svg .saved-value.plain {
+    fill: rgba(216, 236, 255, 0.70);
+    font-size: 15px;
+    filter: none;
+  }
+  .savings-detail {
+    margin: 8px 16px 0;
+    padding: 10px 14px;
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 8px;
+    font-size: 12px;
+    color: #d8ecff;
+  }
+  .savings-detail h4 { margin: 12px 0 4px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.6; }
+  .sv-table { width: 100%; border-collapse: collapse; }
+  .sv-table td { padding: 2px 0; white-space: pre; }
+  .sv-table td.num { text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .sv-table tr.sv-total td { font-weight: 700; border-bottom: 1px solid rgba(216, 236, 255, 0.2); padding-bottom: 4px; }
+  .sv-dim, .sv-table tr.sv-dim td { opacity: 0.55; }
+  .sv-note { opacity: 0.6; font-size: 11px; margin: 10px 0 0; white-space: normal; }
 
   .info-svg .backend-dot.ok    { fill: #30d158; filter: drop-shadow(0 0 3px #30d158); }
   .info-svg .backend-dot.empty { fill: rgba(180, 220, 255, 0.12); stroke: rgba(180,220,255,0.4); stroke-width: 1; }
@@ -801,6 +825,8 @@
     <!-- Drawn by _setInfoState (settings.js) from the live state, every ~3 s. -->
     <svg class="info-svg" id="info-svg" viewBox="0 0 920 590" preserveAspectRatio="xMidYMid meet"></svg>
   </div>
+  <!-- Opened by clicking the optimizer figure; filled by _renderSavings. -->
+  <div class="savings-detail" id="savings-detail" style="display:none"></div>
 </div>
 
 <div class="bottom-bar">

@@ -1305,7 +1305,7 @@ function _setInfoState(s) {
   out += _box(150, 288, 200, 44, {
     label: 'OPTIMIZER', dim: !opt.enabled, onclick: "switchTab('proxies')", labelY: 17,
     title: 'Context optimizers (Settings → Proxies)',
-    lines: [opt.enabled ? ('on' + (opt.haiku_only ? ' · haiku only' : '') + ' · saved $' + (s.savings_usd || 0).toFixed(2)) : 'off'],
+    lines: [opt.enabled ? ('on' + (opt.haiku_only ? ' · haiku only' : '')) : 'off'],
   });
   out += _arrow('M 250 332 V 352', llmLive, [250, 352]);
   out += _box(150, 354, 200, 44, {
@@ -1364,11 +1364,101 @@ function _setInfoState(s) {
   out += _pills(10, 540, 230, [['ACTIVE CONVERSATIONS', String(n), 'neutral']]);
   out += _pills(250, 540, 230, [['STORED CONVERSATIONS', String(s.stored_conversations || 0), 'neutral']],
                 "runAction('stored_conversations')");
-  out += '<g transform="translate(500,536)"><rect class="saved-bg" width="410" height="40" rx="8"/>' +
-    '<text class="saved-label" x="20" y="26">SAVED</text>' +
-    '<text class="saved-value" x="396" y="29">$' + (s.savings_usd || 0).toFixed(2) + '</text></g>';
+  var sv = _savingsHeadline(s.savings);
+  out += '<g transform="translate(500,536)" style="cursor:pointer" onclick="_showSavings()">' +
+    '<title>What the context optimizer did to the bill — click for the breakdown</title>' +
+    '<rect class="saved-bg" width="410" height="40" rx="8"/>' +
+    '<text class="saved-label" x="20" y="26">' + _svgEsc(sv.label) + '</text>' +
+    '<text class="saved-value' + (sv.cls ? ' ' + sv.cls : '') + '" x="396" y="29" style="font-size:' +
+      _footerFontSize(sv.label, sv.value, sv.cls === 'plain' ? 15 : 24) + 'px">' + _svgEsc(sv.value) + '</text></g>';
 
   svg.innerHTML = out;
+  _renderSavings(s.savings);
+}
+
+// ── Optimizer savings: measured from billed usage (savings/report.py) ──
+
+function _usd(v) {
+  var a = Math.abs(v);
+  return (v < 0 ? '−' : '+') + '$' + (a >= 100 ? a.toFixed(0) : a.toFixed(2));
+}
+
+function _savingsHeadline(sv) {
+  if (!sv || sv.state === 'unavailable') return { label: 'OPTIMIZER', value: 'not measured', cls: 'plain' };
+  if (sv.state === 'building') return { label: 'OPTIMIZER', value: 'measuring…', cls: 'plain' };
+  if (!sv.compared) return { label: 'OPTIMIZER · 7D', value: 'nothing compared yet', cls: 'plain' };
+  var band = sv.sigma >= 0.005 ? ' ± $' + sv.sigma.toFixed(2) : '';
+  return { label: (sv.net >= 0 ? 'SAVED' : 'COST') + ' · 7D',
+           value: _usd(sv.net) + band, cls: sv.net >= 0 ? '' : 'cost' };
+}
+
+// Font size (px) at which a monospace value fits beside its label in the
+// 410-unit footer box: the label takes ~10 units a character (10px with 4px
+// letter spacing), a monospace character is ~0.6 of its font size wide.
+function _footerFontSize(label, value, maxPx) {
+  var room = 410 - 20 - 14 - 16 - label.length * 10;
+  return Math.max(10, Math.min(maxPx, Math.floor(room / (0.6 * Math.max(1, value.length)))));
+}
+
+function _showSavings() {
+  var el = document.getElementById('savings-detail');
+  if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+}
+
+function _renderSavings(sv) {
+  var el = document.getElementById('savings-detail');
+  if (!el) return;
+  if (!sv || sv.state !== 'ready') {
+    el.innerHTML = '<p class="sv-note">' + (sv && sv.state === 'building' ? 'Measuring…' :
+      'The savings ledger is not running.') + '</p>';
+    return;
+  }
+  var h = '';
+  var row = function(a, b, cls) {
+    return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + _svgEsc(a) + '</td><td class="num">' + _svgEsc(b) + '</td></tr>';
+  };
+  h += '<table class="sv-table">';
+  h += row('Net effect on the bill', sv.compared ? _usd(sv.net) + (sv.sigma >= 0.005 ? ' ± $' + sv.sigma.toFixed(2) : '') : '—', 'sv-total');
+  (sv.lines || []).forEach(function(l) { h += row('  ' + l.label, _usd(l.usd)); });
+  h += row('Requests compared', sv.compared + ' of ' + sv.requests +
+           ' ($' + sv.on_compared.toFixed(2) + ' of $' + sv.on_all.toFixed(2) + ' billed)');
+  (sv.excluded || []).forEach(function(e) {
+    h += row('  not compared: ' + e.reason, e.requests + ' ($' + e.usd.toFixed(2) + ')', 'sv-dim');
+  });
+  h += '</table>';
+
+  var c = sv.context || {};
+  h += '<h4>Context</h4><table class="sv-table">';
+  h += row('Conversations that outlived the compaction point', String(c.segments_past_limit || 0));
+  h += row('Requests served past it', String(c.requests_past_limit || 0));
+  h += row('Largest amount removed from one prompt', Math.round((c.peak_removed_tokens || 0) / 1000) + 'k tokens');
+  h += '</table>';
+
+  h += '<h4>Side effects</h4><table class="sv-table">';
+  h += row('Requests where the API reported edited history (thinking dropped)', String(sv.mismatch || 0));
+  h += row('Content fetched back with get_vt_object', String(sv.fetch_calls || 0) + ' calls');
+  h += '</table>';
+
+  var byOpt = sv.by_optimizer || {};
+  var names = Object.keys(byOpt);
+  if (names.length) {
+    h += '<h4>By optimizer <span class="sv-dim">(approximate split of reads, writes and rewrites)</span></h4><table class="sv-table">';
+    names.forEach(function(n) { h += row(n.replace('Optimizer', ''), _usd(byOpt[n])); });
+    h += '</table>';
+  }
+
+  var fits = sv.fits || {};
+  var fitNotes = Object.keys(fits).map(function(m) {
+    var f = fits[m];
+    return m + ': ' + (f.chars_per_token ? f.chars_per_token.toFixed(2) + ' chars/token, ' : '') +
+      '±' + Math.round(f.rel_error * 100) + '% per request, ' + f.n + ' requests' +
+      (f.documented.length ? ' (images at the documented rate)' : '');
+  });
+  h += '<p class="sv-note">Prices: ' + _svgEsc(sv.prices) + '. API list prices; on a subscription these are ' +
+       'estimates of usage, not charges. Only the input side is compared. ' +
+       (fitNotes.length ? 'Sizes fitted on billed usage — ' + _svgEsc(fitNotes.join('; ')) + '.' : '') +
+       (sv.dropped || sv.failed ? ' Not recorded: ' + (sv.dropped + sv.failed) + ' requests.' : '') + '</p>';
+  el.innerHTML = h;
 }
 
 // Init from embedded config

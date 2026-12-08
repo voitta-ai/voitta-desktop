@@ -81,10 +81,14 @@ def _configure_logging(log_dir: Path) -> None:
     # Cancel were indistinguishable in the log — while all three lead to very
     # different tool exposure.
     logging.getLogger("voitta-desktop.tool_gate").setLevel(logging.INFO)
-    # Per-request savings and cache-breakpoint placement are logged at INFO
-    # and were silently dropped by the WARNING root — the only view of what
-    # went upstream, since the request logger records the *inbound* body.
+    # What each optimizer changed and cache-breakpoint placement are logged
+    # at INFO and were silently dropped by the WARNING root — the only view of
+    # what went upstream, since the request logger records the *inbound* body.
     logging.getLogger("voitta-desktop.optimizers").setLevel(logging.INFO)
+    # The savings ledger and the price table: where prices came from, and any
+    # request it could not record.
+    logging.getLogger("voitta-desktop.savings").setLevel(logging.INFO)
+    logging.getLogger("voitta-desktop.pricing").setLevel(logging.INFO)
     # Silence MCP SDK post-cancellation SSE spam.
     logging.getLogger("mcp.client.streamable_http").setLevel(logging.CRITICAL)
     # The MCP server's own story, which the WARNING root dropped: backends at

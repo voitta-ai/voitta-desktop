@@ -217,6 +217,19 @@ class AppBase(MCPLifecycleMixin):
         )
         configure_tool_window(self._optimizer_pipeline.optimizers, time_cfg)
         self._cache_sim = CacheSimulator(tracker=self._tracker)
+        # What the optimizer does to the bill, measured from billed usage.
+        # Prices are read once from Anthropic's pricing page, in the background;
+        # the ledger never blocks a request, and the app runs without it if it
+        # can't open its database.
+        from pricing.prices import PRICES
+        from savings import Ledger
+        PRICES.load_in_background()
+        try:
+            self._ledger = Ledger(PRICES)
+        except Exception:
+            logging.getLogger("voitta-desktop.savings").exception("savings ledger unavailable")
+            self._ledger = None
+        self._tracker.ledger = self._ledger
         # LLM accounts: which upstream each Claude Code window's requests go
         # to, after the middleware above. "As is" (the default) changes nothing.
         self._llm = LlmAccounts(port=self.llm_proxy_port)

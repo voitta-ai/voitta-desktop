@@ -7,7 +7,7 @@
 [tool.briefcase]
 project_name = "Voitta Desktop"
 bundle = "ai.voitta"
-version = "0.2.16"
+version = "0.2.19"
 url = "https://voitta.ai"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -58,7 +58,9 @@ sources = [
     "mcpproxy",
     "middleware",
     "optimizers",
+    "pricing",
     "proxy",
+    "savings",
     "ui",
     "images",
     # The Voitta Browser extension zip and latest.json that Install unpacks
