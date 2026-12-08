@@ -9,6 +9,7 @@ The dog in your menu bar shows the active conversation count. Click it for auth 
 
 ## Contents
 
+- [Architecture](#architecture)
 - [Features](#features)
   - [A model account per window](#a-model-account-per-window)
   - [When a model refuses](#when-a-model-refuses)
@@ -29,6 +30,13 @@ The dog in your menu bar shows the active conversation count. Click it for auth 
 - [MCP subprocess dependencies](#mcp-subprocess-dependencies)
 - [Linux](#linux)
 - [License](#license)
+
+## Architecture
+
+![Voitta Desktop architecture: Claude Code and Codex CLI connect to the LLM proxy and the MCP proxy, which run in one app and reach model accounts, MCP servers, sign-in providers and Chrome](docs/architecture.svg)
+
+The diagram is drawn from [`docs/architecture.dot`](docs/architecture.dot)
+(GraphViz). The command that renders it is at the top of that file.
 
 ## Features
 

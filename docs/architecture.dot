@@ -1,0 +1,202 @@
+// Voitta Desktop: architecture, as the README shows it.
+//
+// The code is the source of truth: app_base.py (what is built, in which order), proxy/server.py,
+// llmgw/, mcpproxy/, savings/, claude_setup.py, src/voitta_desktop/__main__.py.
+//
+// Render:  dot -Tsvg docs/architecture.dot -o docs/architecture.svg
+digraph voitta_desktop {
+    graph [rankdir=TB, bgcolor="white", nodesep=0.22, ranksep=0.55, pad=0.2, labeljust=l,
+           fontname="Helvetica,Arial,sans-serif", fontsize=15];
+    node  [shape=plaintext, fontname="Helvetica,Arial,sans-serif", fontsize=12];
+    edge  [fontname="Helvetica,Arial,sans-serif", fontsize=10, color="#4D4D4D", fontcolor="#262626",
+           arrowsize=0.8];
+
+    // ------------------------------------------------------------------ Consumers
+    subgraph cluster_consumers {
+        label = "Consumers";
+        style = "rounded,filled"; fillcolor = "#EEF4FB"; color = "#8FAACB";
+
+        subgraph cluster_claude_code {
+            label = "Claude Code window";
+            style = "rounded,filled"; fillcolor = "#F8FBFE"; color = "#8FAACB"; fontsize = 13;
+
+            Mod [label=<
+                <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                    <tr><td align="left"><b>voitta-llm mod</b></td></tr>
+                    <tr><td align="left">/llm, /voitta-store,</td></tr>
+                    <tr><td align="left">hook on /mcp</td></tr>
+                </table>
+            >];
+
+            ClaudeCode [label=<
+                <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                    <tr><td align="left"><b>Claude Code</b></td></tr>
+                    <tr><td align="left" port="llm">ANTHROPIC_BASE_URL: the LLM proxy</td></tr>
+                    <tr><td align="left" port="mcp">MCP server "voitta": the MCP proxy</td></tr>
+                </table>
+            >];
+        }
+
+        Codex [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Codex CLI</b></td></tr>
+                <tr><td align="left">MCP only</td></tr>
+            </table>
+        >];
+    }
+
+    // ----------------------------------------------------------------- Components
+    subgraph cluster_components {
+        label = "Components: Voitta Desktop";
+        style = "rounded,filled"; fillcolor = "#F5F5F5"; color = "#9A9A9A";
+
+        LlmProxy [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="#FFF8E8">
+                <tr><td align="left" port="in"><b>LLM proxy</b>, 127.0.0.1:18900</td></tr>
+                <tr><td align="left">/_voitta/llm/: accounts page, API</td></tr>
+                <tr><td align="left" port="ledger">Savings ledger, fed by the tracker</td></tr>
+                <tr><td align="left">Each request, in this order:</td></tr>
+                <tr><td align="left">1. RequestLogger</td></tr>
+                <tr><td align="left">2. ConversationTracker</td></tr>
+                <tr><td align="left" port="opt">3. OptimizerPipeline (off by default)</td></tr>
+                <tr><td align="left">4. CacheSimulator</td></tr>
+                <tr><td align="left" port="router">5. LLM accounts router</td></tr>
+            </table>
+        >];
+
+        McpProxy [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="#EFF8EF">
+                <tr><td align="left" port="in"><b>MCP proxy</b>, 127.0.0.1:18765/mcp</td></tr>
+                <tr><td align="left">Tool gate: tools per client or window</td></tr>
+                <tr><td align="left" port="mounts">A mount per backend: prefix_tool names</td></tr>
+                <tr><td align="left" port="auth">Credentials added on each call</td></tr>
+                <tr><td align="left" port="vt">Built in: get_vt_object</td></tr>
+                <tr><td align="left" port="browser">Built in: Voitta Browser tools</td></tr>
+            </table>
+        >];
+
+        FrontEnd [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Front end</b></td></tr>
+                <tr><td align="left">macOS menu bar app,</td></tr>
+                <tr><td align="left">terminal UI, or headless</td></tr>
+            </table>
+        >];
+
+        LocalMcp [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Local MCP servers</b></td></tr>
+                <tr><td align="left">Google Workspace MCP, port 18766</td></tr>
+                <tr><td align="left">Jira MCP (mcp-atlassian), port 18767</td></tr>
+                <tr><td align="left">your own commands</td></tr>
+            </table>
+        >];
+
+        BrowserHost [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Browser host</b></td></tr>
+                <tr><td align="left">Voitta Desktop --browser-host,</td></tr>
+                <tr><td align="left">a process Chrome starts</td></tr>
+            </table>
+        >];
+
+        Auth [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Sign-in and token refresh</b></td></tr>
+                <tr><td align="left">callback on 127.0.0.1:53214</td></tr>
+            </table>
+        >];
+    }
+
+    // ------------------------------------------------------------- Other Services
+    subgraph cluster_other {
+        label = "Other Services";
+        labelloc = b;
+        style = "rounded,filled"; fillcolor = "#F6F0FA"; color = "#A98BC0";
+
+        Anthropic [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Anthropic API</b></td></tr>
+                <tr><td align="left">or the gateway that</td></tr>
+                <tr><td align="left">Claude Code used</td></tr>
+                <tr><td align="left">before</td></tr>
+            </table>
+        >];
+
+        Providers [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Other model accounts</b></td></tr>
+                <tr><td align="left">Claude and ChatGPT</td></tr>
+                <tr><td align="left">subscriptions, DeepSeek,</td></tr>
+                <tr><td align="left">Mistral, OpenAI, Venice,</td></tr>
+                <tr><td align="left">compatible endpoints</td></tr>
+            </table>
+        >];
+
+        Pricing [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Anthropic's pricing</b></td></tr>
+                <tr><td align="left">page, read once,</td></tr>
+                <tr><td align="left">at startup</td></tr>
+            </table>
+        >];
+
+        RemoteMcp [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Remote MCP servers</b></td></tr>
+                <tr><td align="left">Enterprise Voitta MCP,</td></tr>
+                <tr><td align="left">voitta.ai RAG, others</td></tr>
+            </table>
+        >];
+
+        Chrome [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Chrome</b></td></tr>
+                <tr><td align="left">Voitta Browser</td></tr>
+                <tr><td align="left">extension</td></tr>
+            </table>
+        >];
+
+        Idp [label=<
+            <table BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4" BGCOLOR="white">
+                <tr><td align="left"><b>Google, Microsoft</b></td></tr>
+                <tr><td align="left">sign-in, with your</td></tr>
+                <tr><td align="left">own OAuth apps</td></tr>
+            </table>
+        >];
+    }
+
+    // --------------------------------------------------------------------- Legend
+    subgraph cluster_legend {
+        label = "Legend";
+        style = "rounded"; color = "#9A9A9A"; fontsize = 13;
+
+        key1 [fontsize=11, label="The voitta-llm mod ships in this repo\l(llmgw/mod) and runs inside Claude Code.\lIt calls the accounts API and never\lchanges a model request.\l\lDashed: Configure Claude sets the base\lURL, adds the MCP entry, installs the mod.\l\lDotted: content the optimizer removed.\lBoth proxies reach it in state/objects.db.\l"];
+    }
+
+    // ---------------------------------------------------------------------- Edges
+    // Model requests
+    ClaudeCode:llm -> LlmProxy [label="API requests"];
+    Mod -> LlmProxy [label="/_voitta/llm/ API"];
+    LlmProxy:router:s -> Anthropic [label="\"As is\""];
+    LlmProxy:router:s -> Providers [label="other accounts"];
+    LlmProxy:ledger -> Pricing [label="list prices"];
+
+    // What the optimizer removed
+    LlmProxy:opt -> McpProxy:vt [style=dotted, constraint=false, label="removed content"];
+
+    // MCP
+    ClaudeCode:mcp -> McpProxy [label="MCP"];
+    Codex -> McpProxy;
+    McpProxy:mounts -> RemoteMcp [label="HTTP"];
+    McpProxy:mounts -> LocalMcp [label="HTTP on loopback,\nstdio"];
+    McpProxy:auth -> Auth [dir=back, label="live tokens"];
+    Auth -> Idp [label="sign-in, refresh"];
+
+    // Voitta Browser
+    McpProxy:browser -> BrowserHost [dir=both, label="one agent\nper window"];
+    BrowserHost -> Chrome [dir=both, label="native messaging"];
+
+    // Setup
+    FrontEnd -> ClaudeCode [style=dashed, constraint=false, label="Configure Claude"];
+}
