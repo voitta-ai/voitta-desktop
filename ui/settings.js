@@ -629,7 +629,7 @@ function loadProxy() {
   document.getElementById('oauth_redirect_port').value = oauth.redirect_port || '53214';
 
   var opt = config.optimizer || {};
-  document.getElementById('optimizer_enabled').checked = opt.enabled !== false;  // default true
+  document.getElementById('optimizer_enabled').checked = !!opt.enabled;  // default false
   document.getElementById('optimizer_haiku_only').checked = !!opt.haiku_only;
 
   var bash = config.bash || {};
