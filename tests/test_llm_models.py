@@ -14,18 +14,47 @@ def fresh_version(monkeypatch):
     monkeypatch.setattr(models, "_codex_version", None)
 
 
-@pytest.mark.parametrize("installed, cached, expected", [
-    (None, None, models.CODEX_CLIENT_VERSION),        # no Codex here: the newest this build knows
-    ("0.181.2", None, "0.181.2"),                     # a newer installed CLI sees newer models
-    (None, "0.175.0", "0.175.0"),                     # not on PATH, but Codex listed models as it
-    ("0.175.0", "0.181.0", "0.181.0"),
-    ("0.150.0", "0.160.0", models.CODEX_CLIENT_VERSION),  # an old CLI would hide models
-    ("0.99.10", None, models.CODEX_CLIENT_VERSION),   # compared as numbers, not text
+@pytest.mark.parametrize("installed, npm, cached, expected", [
+    (None, None, None, models.CODEX_CLIENT_VERSION),        # no Codex here: the newest this build knows
+    ("0.181.2", None, None, "0.181.2"),                     # a newer installed CLI sees newer models
+    (None, None, "0.175.0", "0.175.0"),                     # not on PATH, but Codex listed models as it
+    ("0.175.0", None, "0.181.0", "0.181.0"),
+    ("0.150.0", None, "0.160.0", models.CODEX_CLIENT_VERSION),  # an old CLI would hide models
+    ("0.99.10", None, None, models.CODEX_CLIENT_VERSION),   # compared as numbers, not text
+    # Found 2026-12-12: Codex 0.177.3 installed by npm under nvm (a Node script this app can neither find nor run),
+    # and the cache last written by the VS Code extension's own Codex 0.176.0. Listed as 0.176.0, gpt-6.3-astra
+    # (listed from 0.177) was missing.
+    (None, "0.177.3", "0.176.0", "0.177.3"),
 ])
-def test_codex_version_is_the_newest_of_installed_cached_and_known(monkeypatch, fresh_version, installed, cached, expected):
+def test_codex_version_is_the_newest_of_installed_npm_cached_and_known(monkeypatch, fresh_version, installed, npm, cached, expected):
     monkeypatch.setattr(models, "_installed_codex_version", lambda: installed)
+    monkeypatch.setattr(models, "_npm_codex_version", lambda: npm)
     monkeypatch.setattr(models, "_cached_codex_version", lambda: cached)
     assert models.codex_client_version() == expected
+
+
+def test_npm_codex_version_reads_every_npm_install(monkeypatch, tmp_path):
+    """npm writes the version it installed in the package's own package.json: read there, whichever Node installed it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(models, "NPM_GLOBAL_ROOTS", ("~/.nvm/versions/node/*/lib/node_modules", str(tmp_path / "brew" / "lib" / "node_modules")))
+    assert models._npm_codex_version() is None
+
+    def install(root, version, name="@openai/codex"):
+        pkg = root / "@openai" / "codex" / "package.json"
+        pkg.parent.mkdir(parents=True, exist_ok=True)
+        pkg.write_text(json.dumps({"name": name, "version": version}))
+        return pkg
+
+    install(tmp_path / ".nvm" / "versions" / "node" / "v20.1.0" / "lib" / "node_modules", "0.150.0")
+    install(tmp_path / ".nvm" / "versions" / "node" / "v22.15.0" / "lib" / "node_modules", "0.177.3")
+    brew = install(tmp_path / "brew" / "lib" / "node_modules", "0.170.0")
+    assert models._npm_codex_version() == "0.177.3"       # the newest of them, by number
+    brew.write_text(json.dumps({"name": "@openai/codex", "version": "0.1000.0"}))
+    assert models._npm_codex_version() == "0.1000.0"
+    brew.write_text(json.dumps({"name": "@openai/codex", "version": "1.0.0-alpha.3"}))
+    assert models._npm_codex_version() == "0.177.3"        # not a plain release version: not used
+    brew.write_text("{broken")
+    assert models._npm_codex_version() == "0.177.3"
 
 
 def test_codex_version_is_reread_hourly(monkeypatch, fresh_version):

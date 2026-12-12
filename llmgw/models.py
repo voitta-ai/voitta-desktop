@@ -38,11 +38,36 @@ def codex_client_version() -> str:
     if _codex_version and time.time() - _codex_version[0] < 3600:
         return _codex_version[1]
     version = CODEX_CLIENT_VERSION
-    for found in (_installed_codex_version(), _cached_codex_version()):
+    for found in (_installed_codex_version(), _npm_codex_version(), _cached_codex_version()):
         if found and _version_key(found) > _version_key(version):
             version = found
     _codex_version = (time.time(), version)
     return version
+
+
+# Where npm keeps globally installed packages: every Node that nvm installed, Homebrew's Node, the system's.
+NPM_GLOBAL_ROOTS = ("~/.nvm/versions/node/*/lib/node_modules", "/opt/homebrew/lib/node_modules",
+                    "/usr/local/lib/node_modules", "~/.npm-global/lib/node_modules")
+
+
+def _npm_codex_version() -> str | None:
+    """The newest Codex CLI npm has installed (`npm install -g @openai/codex`), from the version npm wrote in its
+    package.json. Read, not run: the CLI is a Node script, and the Node it needs is often not on this app's PATH
+    (found 2026-12-12: Codex 0.177.3 under nvm was missed, and gpt-6.3-astra with it)."""
+    import glob
+    import json
+    import os
+    best = None
+    for root in NPM_GLOBAL_ROOTS:
+        for pkg in glob.glob(os.path.join(os.path.expanduser(root), "@openai", "codex", "package.json")):
+            try:
+                with open(pkg) as f:
+                    v = json.load(f).get("version")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(v, str) and _VERSION_RE.fullmatch(v) and (best is None or _version_key(v) > _version_key(best)):
+                best = v
+    return best
 
 
 def _installed_codex_version() -> str | None:
