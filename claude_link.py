@@ -273,6 +273,15 @@ def plan_connect(cfg: dict, our_port: int, voitta_upstream: str) -> Plan:
         voitta_upstream_change = Change(
             "Voitta upstream URL", voitta_upstream, original
         )
+    elif original is None and _is_one_of_our_urls(voitta_upstream):
+        # apps.json itself can hold one of our own URLs (an older version
+        # inherited it from a poisoned settings.json). The proxy then forwards
+        # every request to a Voitta port nothing listens on, so Connect breaks
+        # Claude Code outright. Observed live: upstream_url http://127.0.0.1:18901
+        # while the proxy listened on :18900.
+        voitta_upstream_change = Change(
+            "Voitta upstream URL", voitta_upstream, ANTHROPIC_DEFAULT_URL
+        )
 
     # ENABLE_TOOL_SEARCH — only add if not present at all (any existing
     # value is honoured, even "false" or "0").

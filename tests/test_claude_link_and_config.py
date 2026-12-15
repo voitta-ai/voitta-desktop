@@ -240,3 +240,35 @@ def test_url_shape_detection():
     assert not ours("http://127.0.0.1:4000/v1")   # has a path — not our shape
     assert not ours(None)
     assert not ours("")
+
+
+def test_connect_replaces_a_stale_voitta_upstream(settings):
+    """apps.json's own upstream can hold a dead Voitta URL; Connect must not forward to it.
+    Observed live: upstream_url http://127.0.0.1:18901 while the proxy listened on :18900."""
+    plan = claude_link.plan_connect({}, 18900, "http://127.0.0.1:18901")
+    assert plan.voitta_upstream_change is not None
+    assert plan.voitta_upstream_change.new == claude_link.ANTHROPIC_DEFAULT_URL
+
+
+def test_connect_keeps_a_real_upstream(settings):
+    plan = claude_link.plan_connect({}, 18900, "https://gateway.example.com")
+    assert plan.voitta_upstream_change is None
+
+
+def test_apply_link_plan_switches_the_live_proxy(settings, monkeypatch):
+    import claude_setup
+    from proxy.server import AnthropicProxy
+    monkeypatch.setattr(claude_setup, "save_config", lambda cfg: None)
+
+    class App:
+        _config = {"llm_proxy": {"port": 18900, "upstream_url": "http://127.0.0.1:18901"}}
+        llm_upstream_url = "http://127.0.0.1:18901"
+        claude_link_armed = False
+        _proxy = AnthropicProxy(port=18900, upstream_url="http://127.0.0.1:18901")
+
+    app = App()
+    plan = claude_link.plan_connect({}, 18900, app.llm_upstream_url)
+    claude_setup.apply_link_plan(app, plan)
+    assert app._proxy.upstream_url == claude_link.ANTHROPIC_DEFAULT_URL
+    assert app._proxy._upstream_host == "api.anthropic.com"
+    assert app._config["llm_proxy"]["upstream_url"] == claude_link.ANTHROPIC_DEFAULT_URL

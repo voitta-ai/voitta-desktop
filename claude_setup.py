@@ -60,14 +60,17 @@ def apply_link_plan(app, plan) -> LinkResult:
     # touching settings.json.
     app.claude_link_armed = result.armed
     app._config.setdefault("claude_link", {})["armed"] = result.armed
-    # An upstream the person had set (their own ANTHROPIC_BASE_URL) becomes Voitta's upstream. The running LLM proxy
-    # read its upstream when it was built, so the new one takes effect after a restart.
+    # An upstream the person had set (their own ANTHROPIC_BASE_URL) becomes Voitta's upstream, and a stale Voitta URL
+    # saved there is replaced by Anthropic's. The running LLM proxy switches at once.
     if plan.voitta_upstream_change is not None:
         new_upstream = plan.voitta_upstream_change.new
         app._config.setdefault("llm_proxy", {})["upstream_url"] = new_upstream
         app.llm_upstream_url = new_upstream
+        proxy = getattr(app, "_proxy", None)
+        if proxy is not None:
+            proxy.set_upstream(new_upstream)
         result.upstream_changed_to = new_upstream
-        result.notes.append(f"Voitta's upstream is now {new_upstream}: restart Voitta Desktop for it to take effect")
+        result.notes.append(f"Voitta's upstream is now {new_upstream}")
     save_config(app._config)
     return result
 
