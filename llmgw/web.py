@@ -37,6 +37,9 @@ STATIC = Path(__file__).parent / "static"
 # The /llm mod ships beside this package as a local plugin marketplace.
 MOD_DIR = Path(__file__).parent / "mod"
 MOD_MARKETPLACE, MOD_NAME = "voitta", "voitta-llm"
+# An optional mod from the same marketplace: a washing machine by the prompt while Claude works
+# (/washer on, /washer off; off until switched on). Settings → Actions installs and uninstalls it.
+WASHER_NAME = "voitta-washer"
 # A GUI app's PATH has none of the places `claude` is installed to.
 _CLAUDE_DIRS = ("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin")
 
@@ -549,6 +552,61 @@ class LlmAccounts:
         this Voitta's MCP proxy, with the header script on it."""
         return await window_header.ensure_voitta_entry(self.window_header_script, self.mcp_url, self._claude_cmd)
 
+    async def _marketplace_plan(self) -> list[tuple]:
+        """The ``claude plugin`` commands that make Claude Code read this app's marketplace as it is now:
+        re-registered if it points somewhere else (e.g. an older copy), refreshed if it is ours."""
+        code, out = await self._claude("marketplace", "list", "--json")
+        registered = next((m for m in json.loads(out) if m["name"] == MOD_MARKETPLACE), None) if code == 0 else None
+        here = str(MOD_DIR)
+        plan = []
+        if registered and registered.get("path") != here:
+            plan.append(("marketplace", "remove", MOD_MARKETPLACE))
+            registered = None
+        plan.append(("marketplace", "update", MOD_MARKETPLACE) if registered else ("marketplace", "add", here))
+        return plan
+
+    # ---- the washer mod: optional, installed and uninstalled from Settings → Actions ----
+
+    async def washer_view(self) -> dict:
+        """``{"available", "installed", "enabled", "error"}`` for the washer mod (slow: ``claude plugin list``)."""
+        available = json.loads((MOD_DIR / WASHER_NAME / ".claude-plugin" / "plugin.json").read_text())["version"]
+        code, out = await self._claude("list", "--json")
+        if code != 0:
+            return {"error": out[-500:], "available": available, "installed": None, "enabled": False}
+        mine = next((p for p in json.loads(out) if p["id"] == f"{WASHER_NAME}@{MOD_MARKETPLACE}"), None)
+        return {"available": available, "installed": mine and mine["version"],
+                "enabled": bool(mine and mine["enabled"]), "error": None}
+
+    async def install_washer(self) -> dict:
+        """Install the washer mod, or bring an installed one to this app's version. It draws nothing until
+        the person says ``/washer on``. Returns ``{"ok", "steps", **washer view}``."""
+        steps, ref = [], f"{WASHER_NAME}@{MOD_MARKETPLACE}"
+
+        async def run(*args):
+            code, out = await self._claude(*args)
+            steps.append({"command": "claude plugin " + " ".join(args), "exit": code, "output": out[-800:]})
+            return code
+
+        for args in [*await self._marketplace_plan(), ("install", ref)]:
+            if await run(*args) != 0:
+                return {"ok": False, "steps": steps, **await self.washer_view()}
+        view = await self.washer_view()
+        if view["installed"] != view["available"]:
+            await run("update", ref)
+            view = await self.washer_view()
+        log.info("washer install: %s", [(s["command"], s["exit"]) for s in steps])
+        return {"ok": bool(view["installed"]) and view["installed"] == view["available"], "steps": steps, **view}
+
+    async def uninstall_washer(self) -> dict:
+        """Remove the washer mod and what it kept (its on/off choice), so a later install starts off again.
+        Returns ``{"ok", "steps", **washer view}``."""
+        ref = f"{WASHER_NAME}@{MOD_MARKETPLACE}"
+        code, out = await self._claude("uninstall", ref)
+        steps = [{"command": f"claude plugin uninstall {ref}", "exit": code, "output": out[-800:]}]
+        view = await self.washer_view()
+        log.info("washer uninstall: exit %s", code)
+        return {"ok": code == 0 and not view["installed"] and not view["error"], "steps": steps, **view}
+
     async def install_mod(self, reinstall: bool = False) -> dict:
         """Register the bundled marketplace (re-registering it if it points
         somewhere else, e.g. an older copy), then install or update the mod,
@@ -562,14 +620,7 @@ class LlmAccounts:
             steps.append({"command": "claude plugin " + " ".join(args), "exit": code, "output": out[-800:]})
             return code, out
 
-        code, out = await self._claude("marketplace", "list", "--json")
-        registered = next((m for m in json.loads(out) if m["name"] == MOD_MARKETPLACE), None) if code == 0 else None
-        here = str(MOD_DIR)
-        plan = []
-        if registered and registered.get("path") != here:
-            plan.append(("marketplace", "remove", MOD_MARKETPLACE))
-            registered = None
-        plan.append(("marketplace", "update", MOD_MARKETPLACE) if registered else ("marketplace", "add", here))
+        plan = await self._marketplace_plan()
         if reinstall and (await self._mod_view()).get("installed"):
             plan.append(("uninstall", f"{MOD_NAME}@{MOD_MARKETPLACE}", "--keep-data"))
         plan.append(("install", f"{MOD_NAME}@{MOD_MARKETPLACE}"))

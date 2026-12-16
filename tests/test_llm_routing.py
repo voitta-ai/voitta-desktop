@@ -620,3 +620,84 @@ async def test_malformed_upstream_stream_ends_with_an_error_event():
     last = parse_sse(out[-1].decode())[-1]
     assert last["type"] == "error" and "upstream stream broke" in last["error"]["message"]
     assert entry["error"].startswith("upstream stream broke")
+
+async def test_washer_installs_from_this_apps_marketplace_and_uninstalls_with_its_data(tmp_path, monkeypatch):
+    """Settings → Actions → Washer. Install refreshes the marketplace first (an app update adds the mod to a
+    marketplace Claude Code already knows); Uninstall drops the mod's data, so a later install starts off."""
+    from llmgw import web as web_mod
+    llm = LlmAccounts(_free_port(), data_dir=tmp_path / "llm")
+    ref = f"{web_mod.WASHER_NAME}@{web_mod.MOD_MARKETPLACE}"
+    available = json.loads((web_mod.MOD_DIR / web_mod.WASHER_NAME / ".claude-plugin" / "plugin.json").read_text())["version"]
+    listed = json.loads((web_mod.MOD_DIR / ".claude-plugin" / "marketplace.json").read_text())["plugins"]
+    assert web_mod.WASHER_NAME in [p["name"] for p in listed]
+    calls, installed = [], {"v": None}
+
+    async def fake_claude(*args):
+        calls.append(args)
+        if args[:2] == ("marketplace", "list"):
+            return 0, json.dumps([{"name": "voitta", "path": str(web_mod.MOD_DIR)}])
+        if args[0] == "list":
+            mods = [{"id": "voitta-llm@voitta", "version": "0.4.2", "enabled": True}]
+            if installed["v"]:
+                mods.append({"id": ref, "version": installed["v"], "enabled": True})
+            return 0, json.dumps(mods)
+        if args[0] == "uninstall":
+            installed["v"] = None
+        if args[0] == "install":
+            installed["v"] = available
+        return 0, "ok"
+
+    async def no_real_claude(*args):
+        raise AssertionError(f"the test ran a real `claude {' '.join(args)}`")
+
+    monkeypatch.setattr(llm, "_claude", fake_claude)
+    monkeypatch.setattr(llm, "_claude_cmd", no_real_claude)
+
+    def done():
+        return [c for c in calls if c[0] in ("marketplace", "uninstall", "install", "update") and c[:2] != ("marketplace", "list")]
+
+    assert (await llm.washer_view()) == {"available": available, "installed": None, "enabled": False, "error": None}
+
+    r = await llm.install_washer()
+    assert done() == [("marketplace", "update", "voitta"), ("install", ref)]
+    assert r["ok"] and r["installed"] == available and r["enabled"]
+
+    calls.clear()
+    r = await llm.uninstall_washer()
+    assert done() == [("uninstall", ref)]            # no --keep-data: the on/off choice goes with it
+    assert r["ok"] and r["installed"] is None
+
+    # an older washer is brought to this app's version
+    calls.clear()
+    installed["v"] = "0.0.1"
+
+    async def stale_install(*args):
+        if args[0] == "install":                      # a plain install of an installed plugin does nothing
+            calls.append(args)
+            return 0, "already installed"
+        if args[0] == "update":
+            installed["v"] = available
+        return await fake_claude(*args)
+
+    monkeypatch.setattr(llm, "_claude", stale_install)
+    r = await llm.install_washer()
+    assert done() == [("marketplace", "update", "voitta"), ("install", ref), ("update", ref)]
+    assert r["ok"] and r["installed"] == available
+
+async def test_washer_install_failure_is_reported(tmp_path, monkeypatch):
+    from llmgw import web as web_mod
+    llm = LlmAccounts(_free_port(), data_dir=tmp_path / "llm")
+
+    async def fake_claude(*args):
+        if args[:2] == ("marketplace", "list"):
+            return 0, "[]"
+        if args[0] == "list":
+            return 0, "[]"
+        if args[:2] == ("marketplace", "add"):
+            return 1, "no such folder"
+        raise AssertionError(f"ran {args} after the marketplace could not be added")
+
+    monkeypatch.setattr(llm, "_claude", fake_claude)
+    r = await llm.install_washer()
+    assert not r["ok"] and r["installed"] is None
+    assert r["steps"] == [{"command": f"claude plugin marketplace add {web_mod.MOD_DIR}", "exit": 1, "output": "no such folder"}]

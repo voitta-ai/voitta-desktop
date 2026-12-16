@@ -926,6 +926,9 @@ function _setActionsState(s) {
 
 function _setActionResult(name, result) {
   _actionResults[name] = result;
+  // the washer card shows one result: the last of its two actions
+  if (name === 'install_washer') delete _actionResults.uninstall_washer;
+  if (name === 'uninstall_washer') delete _actionResults.install_washer;
   renderActions();
 }
 
@@ -1084,6 +1087,9 @@ function renderActions() {
     (mod && mod.installed) ? 'Open Claude Code windows pick a new version up after /reload-plugins.' : '';
   _renderResult(document.getElementById('act-mod-result'), _actionResults.install_mod || _actionResults.reinstall_mod);
 
+  // ── the washer ──
+  _renderWasher(s.washer || null, busy, !!s.claude_found);
+
   // ── Voitta Browser ──
   _renderBrowser(s.browser || null, busy);
 
@@ -1097,6 +1103,38 @@ function renderActions() {
   crows.appendChild(_actRow(s.codex_mcp ? 'ok' : 'off', 'Codex', s.codex_mcp
     ? ['uses Voitta\'s MCP proxy (', {code: '~/.codex/config.toml'}, ')']
     : ['does not use Voitta\'s MCP proxy (', {code: '~/.codex/config.toml'}, '); set up by hand if wanted']));
+}
+
+// The washer mod (state from llmgw/web.py washer_view: available, installed, enabled, error; null while
+// Claude Code is being asked). Installed, it is off until /washer on.
+function _renderWasher(w, busy, claudeFound) {
+  var rows = document.getElementById('act-washer-rows');
+  if (!rows) return;
+  rows.textContent = '';
+  var installing = busy.indexOf('install_washer') >= 0, removing = busy.indexOf('uninstall_washer') >= 0;
+  var current = !!(w && w.installed && w.installed === w.available);
+  if (!w) {
+    rows.appendChild(_actRow('off', 'voitta-washer', ['asking Claude Code…']));
+  } else if (w.error) {
+    rows.appendChild(_actRow('bad', 'voitta-washer', ['couldn\'t ask Claude Code: ' + w.error]));
+  } else if (!w.installed) {
+    rows.appendChild(_actRow('off', 'voitta-washer', ['not installed (this app has ' + w.available + ')']));
+  } else {
+    rows.appendChild(_actRow(current ? 'ok' : 'todo', 'voitta-washer', [
+      (current ? 'installed ' + w.installed : 'installed ' + w.installed + '; this app has ' + w.available)
+      + (w.enabled ? '' : ' (disabled in Claude Code)') + '. In Claude Code: ', {code: '/washer on'}, ', ',
+      {code: '/washer off'}, '.']));
+  }
+  var ib = document.getElementById('act-washer-install'), ub = document.getElementById('act-washer-uninstall');
+  var known = !!w && !w.error && claudeFound;
+  ib.textContent = installing ? 'Installing…' : (w && w.installed && !current ? 'Update' : 'Install');
+  ib.disabled = installing || removing || !known || current;
+  ub.textContent = removing ? 'Uninstalling…' : 'Uninstall';
+  ub.disabled = installing || removing || !known || !w.installed;
+  document.getElementById('act-washer-summary').textContent = (w && w.installed)
+    ? 'Open Claude Code windows pick it up after /reload-plugins.' : '';
+  _renderResult(document.getElementById('act-washer-result'),
+                _actionResults.install_washer || _actionResults.uninstall_washer);
 }
 
 // Voitta Browser (state from mcpproxy/browser_setup.py: code, message, can_install, can_remove, folder,

@@ -771,6 +771,22 @@
     <div class="act-result" id="act-mod-result"></div>
   </div>
 
+  <h2>Washer</h2>
+  <div class="card act-card">
+    <div class="act-intro">A washing machine that runs by the prompt while Claude Code works. An extra:
+      nothing else here needs it.</div>
+    <div id="act-washer-rows" class="act-rows"></div>
+    <div class="act-buttons">
+      <button class="btn" id="act-washer-install" onclick="runAction('install_washer')">Install</button>
+      <button class="btn" id="act-washer-uninstall" onclick="runAction('uninstall_washer')">Uninstall</button>
+      <span class="act-summary" id="act-washer-summary"></span>
+    </div>
+    <div class="act-result" id="act-washer-result"></div>
+    <div class="act-note">Installed, it shows nothing until you type <code>/washer on</code> in Claude Code;
+      <code>/washer off</code> hides it again. The choice holds for every Claude Code window.
+      Uninstall forgets it.</div>
+  </div>
+
   <h2>Voitta Browser</h2>
   <div class="card act-card">
     <div class="act-intro">Lets Claude Code windows use your own Chrome through Voitta Desktop: each window

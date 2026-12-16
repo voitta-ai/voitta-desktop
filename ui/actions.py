@@ -17,6 +17,10 @@ places Claude Code reads:
      header script (llmgw/window_header.py);
   3. the voitta-llm mod (/llm, /voitta-store, the /mcp tool popup).
 
+The washer mod (a washing machine by the prompt while Claude works, /washer on
+and /washer off) is an extra with its own Install and Uninstall; Configure
+Claude neither installs it nor counts it.
+
 Host attributes consumed: ``_llm`` (LlmAccounts), ``llm_proxy_port``,
 ``mcp_proxy_port``, ``llm_upstream_url``, ``_settings_refs``, ``_config``,
 ``_open_claude_link_popup``, ``_reset_tool_gate``,
@@ -76,6 +80,7 @@ class ActionsMixin:
             "mcp_entry": entry,
             "mod": mod,
             "mod_checked_at": getattr(self, "_actions_mod_checked", None),
+            "washer": getattr(self, "_actions_washer_view", None),
             "codex_mcp": is_codex_mcp_wired(self.mcp_proxy_port),
             "browser": self._browser_state(),
             "busy": sorted(getattr(self, "_actions_busy", set())),
@@ -119,13 +124,13 @@ class ActionsMixin:
             return
 
         async def check():
-            return await llm._mod_view()
+            return await llm._mod_view(), await llm.washer_view()
 
         def done(fut):
             try:
-                self._actions_mod_view = fut.result()
+                self._actions_mod_view, self._actions_washer_view = fut.result()
             except Exception as e:
-                self._actions_mod_view = {"error": f"{type(e).__name__}: {e}"}
+                self._actions_mod_view = self._actions_washer_view = {"error": f"{type(e).__name__}: {e}"}
             self._actions_mod_checked = time.time()
             if then:
                 then()
@@ -158,6 +163,8 @@ class ActionsMixin:
             self._configure_claude()
         elif name in ("install_mod", "reinstall_mod"):
             self._install_mod(reinstall=name == "reinstall_mod")
+        elif name in ("install_washer", "uninstall_washer"):
+            self._washer_action(name)
         elif name in ("browser_install", "browser_remove"):
             self._browser_action(name)
 
@@ -251,3 +258,23 @@ class ActionsMixin:
             self._finish(name, result)
 
         runtime.submit(llm.install_mod(reinstall=reinstall)).add_done_callback(done)
+
+    def _washer_action(self, name: str):
+        """Install or Uninstall the washer mod (llmgw/web.py: install_washer, uninstall_washer)."""
+        if not self._start(name):
+            return
+        llm = getattr(self, "_llm", None)
+        installing = name == "install_washer"
+
+        def done(fut):
+            try:
+                r = fut.result()
+                ok = bool(r.get("ok"))
+                detail = ((f"voitta-washer {r.get('installed')} installed" if installing else "uninstalled") if ok
+                          else (r.get("error") or ("install failed" if installing else "uninstall failed")))
+                result = {"ok": ok, "steps": [{"step": "Washer", "ok": ok, "detail": detail, "log": r.get("steps")}]}
+            except Exception as e:
+                result = {"ok": False, "steps": [{"step": "Washer", "ok": False, "detail": f"{type(e).__name__}: {e}"}]}
+            self._finish(name, result)
+
+        runtime.submit(llm.install_washer() if installing else llm.uninstall_washer()).add_done_callback(done)

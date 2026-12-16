@@ -307,6 +307,11 @@ shows what it will change before you click:
 | MCP server | Claude Code's user MCP servers, `~/.claude.json` → `voitta` | `http://127.0.0.1:<MCP proxy port>/mcp`, with Voitta's header script |
 | `/llm` mod | `claude plugin marketplace add` (the app's own copy; `update` once it is registered), then `claude plugin install voitta-llm@voitta` | `/llm`, `/voitta-store`, the `/mcp` tool popup |
 
+The same tab has a **Washer** card: Install and Uninstall for `voitta-washer`, an extra mod from the
+same marketplace that draws a washing machine by the prompt while Claude Code works. Installed, it
+shows nothing until you type `/washer on` in Claude Code; `/washer off` hides it again, and the choice
+holds for every window. Configure Claude does not install it.
+
 Everything else in those files is kept. The MCP entry and the mod are changed
 only through Claude Code's own CLI (`claude mcp add-json -s user`,
 `claude plugin`). A previous `ANTHROPIC_BASE_URL` (a company gateway, say) is
