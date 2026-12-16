@@ -367,7 +367,7 @@ export const register: Register = on => {
     const shake = isBig && n % CYCLE >= WASH ? n % 2 : 0
 
     return (
-      <Box mono width={bodyColumns} justifyContent="flex-end">
+      <Box width={bodyColumns} justifyContent="flex-end">
         <Box flexDirection="column" marginRight={shake}>
           {rows.map(row => (
             <Box>
@@ -405,7 +405,7 @@ export const register: Register = on => {
 
     return (
       <Box width={0}>
-        <Box mono position="absolute" anchor="above" right={shake} flexDirection="column">
+        <Box position="absolute" anchor="above" right={shake} flexDirection="column">
           {rows.map(row => (
             <Box>
               {row.map(run => (

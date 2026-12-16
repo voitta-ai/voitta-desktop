@@ -1,6 +1,6 @@
 {
   "name": "voitta-washer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A washing machine that runs by the prompt while Claude works: /washer on, /washer off",
   "types": "./types/index.d.ts"
 }
