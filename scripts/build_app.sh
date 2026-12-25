@@ -8,8 +8,10 @@
 #   ./scripts/build_app.sh --clean         # nuke build/ dist/ wheels/ first
 #   ./scripts/build_app.sh --package       # also produce a .dmg in dist/ (ad-hoc)
 #
-# Every build bumps the version's last number first (0.2.0b6 → 0.2.0b7),
+# A local build bumps the version's last number first (0.2.0b6 → 0.2.0b7),
 # so no two builds share a version. --bump is accepted but no longer needed.
+# --no-bump builds exactly the version in pyproject.toml; release.yml uses it
+# so that the app and DMG carry the same version as the release tag.
 #
 # Code-sign + notarise (one-command frictionless distribution):
 #
@@ -54,7 +56,7 @@ cd "$ROOT"
 VENV="$ROOT/.venv"
 
 CLEAN=0
-BUMP=0
+BUMP=1
 PACKAGE=0
 SIGN_IDENTITY=""
 NOTARIZE=0
@@ -65,7 +67,8 @@ NOTARY_PROFILE="${VOITTA_NOTARY_PROFILE:-voitta-notary}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --clean)    CLEAN=1; shift ;;
-    --bump)     BUMP=1;  shift ;;
+    --bump)     shift ;;  # the default; still accepted
+    --no-bump)  BUMP=0;  shift ;;
     --package)  PACKAGE=1; shift ;;
     --sign)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -85,13 +88,14 @@ done
 # ---------------------------------------------------------------------------
 # Version bump + stamp
 #
-# EVERY build gets its own version, with or without --package: two builds
-# never share one, so the version in Settings always tells them apart.
+# Every local build gets its own version, with or without --package: two
+# builds never share one, so the version in Settings always tells them apart.
 # The trailing number goes up (0.2.0b3 → 0.2.0b4, 0.2.1 → 0.2.2), skipping
 # any version already tagged (here or on origin). If the build fails, the
 # old version is put back, so a retry doesn't burn a number. On success the
 # bump is left in pyproject.toml (and _version.py) for the next commit;
-# release.yml publishes that version when it reaches master.
+# release.yml publishes that version when it reaches master, building it with
+# --no-bump: the committed version is already the one being released.
 # ---------------------------------------------------------------------------
 read_version() {
   "$VENV/bin/python" - <<'PYEOF'
@@ -112,7 +116,6 @@ print(f"{m.group(1)}{int(m.group(2)) + 1}")
 PYEOF
 }
 
-BUMP=1  # always; --bump is still accepted and changes nothing
 BUMPED_FROM=""
 restore_version() {
   local status=$?

@@ -225,7 +225,7 @@ jobs:
           VOITTA_NOTARY_PROFILE: voitta-notary
         run: |
           set -euo pipefail
-          ./scripts/build_app.sh --package \
+          ./scripts/build_app.sh --no-bump --package \
             --sign "${{ secrets.MACOS_SIGN_IDENTITY }}" \
             --notarize
 
