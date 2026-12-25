@@ -39,9 +39,9 @@ that fuses **two independent local proxies** into one process:
 - the **LLM proxy** (`127.0.0.1:18900`, [proxy/server.py](../proxy/server.py))
   — a transparent aiohttp reverse proxy in front of `api.anthropic.com`.
   Claude Code is pointed at it via `ANTHROPIC_BASE_URL`. Every request runs
-  through a middleware chain that logs, tracks conversations, **optimizes
-  context** (strips stale tool results, images, thinking blocks; compresses
-  bash output) and simulates prompt-cache behavior.
+  through a middleware chain that logs, tracks conversations, **optionally
+  optimizes context** (off by default; strips stale tool results, images,
+  thinking blocks; compresses bash output) and simulates prompt-cache behavior.
 - the **MCP proxy** (`127.0.0.1:18765/mcp`,
   [mcpproxy/server.py](../mcpproxy/server.py)) — a FastMCP aggregate server
   that mounts N backend MCP servers (HTTP, managed subprocesses, stdio) under
@@ -109,9 +109,11 @@ flowchart TB
   `authorization` pass through to the upstream untouched (and are stripped
   from all logs).
 - Optimizer rewrites are **deterministic** (stable hash-based placeholders),
-  so a re-sent conversation prefix stays byte-identical and Anthropic's
-  prompt cache is not invalidated. The last `keep_turns` user turns are never
-  touched.
+  so a prefix that was already rewritten is re-sent byte-identical. Each time
+  the cut moves, though, newly rewritten content changes the prefix, and the
+  prompt cache is written again from that point. That is why the optimizer
+  raised the bill in every benchmark that trimmed anything, and why it is off
+  by default ([issue #5](https://github.com/voitta-ai/voitta-desktop/issues/5)).
 - Anything the optimizer removes is **recoverable within the run**: the
   placeholder text tells the model to call `get_vt_object(hash=…)` on the MCP
   proxy, which serves the original from `vt_object_store`. The store is
@@ -415,7 +417,8 @@ flowchart LR
 ```
 
 Because replacements are deterministic, the optimized zone is byte-stable
-across successive requests — an append-only prefix. The pipeline injects an
+between moves of the cut. When a new turn enters the zone, everything from that
+turn on is written to the cache again. The pipeline injects an
 `ephemeral` `cache_control` breakpoint one turn before the smallest non-zero
 threshold, marking the guaranteed-stable prefix for Anthropic's cache (TTL
 selection respects the API rule that a `1h` block may not follow a `5m` one).
