@@ -186,7 +186,6 @@ def _render_turn_chart(conv) -> str:
     last = turns[-1]
     last_pre = last.input_tokens + last.cache_read_input_tokens + last.stripped_chars
     last_post = last.input_tokens + last.cache_read_input_tokens
-    savings_pct = int(last.stripped_chars * 100 / last_pre) if last_pre else 0
     last_hit = hit_vals[-1]
 
     header = (
@@ -201,7 +200,7 @@ def _render_turn_chart(conv) -> str:
         f"[green]cr={last.cache_read_input_tokens:,}[/green]  "
         f"[yellow]out={last.output_tokens:,}[/yellow]  "
         f"[cyan]hit={last_hit}%[/cyan]  "
-        f"[magenta]saved={savings_pct}%[/magenta]"
+        f"[magenta]removed={_k(last.stripped_chars)} chars[/magenta]"
     )
     legend = (
         f"{'':>{lw}}  "
@@ -275,16 +274,15 @@ def _render_breakdown(conv) -> list[str]:
         if parts:
             lines.append("[dim]last turn:[/dim]  " + "  ".join(parts))
 
-    # ── Cumulative savings ────────────────────────────────────────────
+    # ── Totals ────────────────────────────────────────────────────────
     total_in = sum(t.input_tokens + t.cache_read_input_tokens for t in conv.turns)
     total_cr = sum(t.cache_read_input_tokens for t in conv.turns)
     total_stripped = sum(t.stripped_chars for t in conv.turns)
     cache_pct = int(total_cr * 100 / total_in) if total_in else 0
-    saved_pct = int(total_stripped * 100 / (total_in + total_stripped)) if (total_in + total_stripped) else 0
     lines.append(
         f"[dim]totals:[/dim]  "
         f"[green]cache {cache_pct}%[/green]  "
-        f"[magenta]optimizer saved {saved_pct}%[/magenta]  "
+        f"[magenta]optimizer removed {_k(total_stripped)} chars[/magenta]  "
         f"[dim]in {_k(total_in)}  cr {_k(total_cr)}[/dim]"
     )
 
