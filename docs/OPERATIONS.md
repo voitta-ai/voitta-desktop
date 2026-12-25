@@ -1030,12 +1030,14 @@ flowchart LR
     SRC["repo root packages +<br/>src/voitta_desktop"] --> BC["briefcase create/build<br/>(scripts/build_app.sh)"]
     BC --> APP["build/…/Voitta Desktop.app"]
     APP -->|"--sign --notarize<br/>(profile voitta-notary)"| DMG["dist/Voitta Desktop-&lt;ver&gt;.dmg"]
-    BUMP["--bump: pyproject version +<br/>src/voitta_desktop/_version.py<br/>(About box reads it)"] --> BC
+    BUMP["version bump (unless --no-bump): pyproject version +<br/>src/voitta_desktop/_version.py<br/>(About box reads it)"] --> BC
 ```
 
-`scripts/build_app.sh` flags: `--clean`, `--bump`, `--package`, `--sign`,
-`--notarize`. Dev runs never need any of this: `python app.py` from the venv
-is the same code.
+`scripts/build_app.sh` flags: `--clean`, `--no-bump`, `--package`, `--sign`,
+`--notarize`. Every build raises the version's last number first, unless
+`--no-bump` is given; the release workflow gives it, so a release's app and DMG
+carry the same version as its tag. Dev runs never need any of this:
+`python app.py` from the venv is the same code.
 
 Note: the installed `/Applications/Voitta Desktop.app` runs its own bundled
 copy of the sources — repo changes do not affect it until it is rebuilt.
