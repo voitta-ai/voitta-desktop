@@ -14,12 +14,17 @@ cold / start     off reads what was read, writes the rest (the cache was cold
                  for both; assumes what was read precedes the first trimmed
                  message, as it does when only the system prompt and tools
                  were still cached)
+bridged          keep-warm re-reads kept the cache alive: off reads only the system
+                 prompt and tools (another session may have kept those cached),
+                 and writes the rest
 fetch round trip a request that exists only because the previous reply
                  fetched content back costs nothing with the optimizer off,
                  and that reply's output is charged too
 
 Where the optimizer replaced the client's 1h cache markers with 5m ones, off
 writes at the 1h rate.
+
+A keep-warm re-read costs what was billed for it; off has nothing in its place.
 
 net = off − on. It is split into lines that add up to it exactly:
 
@@ -29,6 +34,8 @@ net = off − on. It is split into lines that add up to it exactly:
     cache rewrites    content written again because a trim broke the cache
     cache lifetime    5m writes instead of the client's 1h ones, less the prompts
                       written again after a pause only the 1h entry survives
+    keep-warm         messages read, not written again, after a pause the
+                      re-reads bridged, less the cost of every re-read
     fetch-backs       fetched-back content read, written, and its round trips
     price tiers       the off prompt priced in another tier (Haiku 5.5's
                       long-prompt rate) or a mix of 5m/1h writes
@@ -55,17 +62,19 @@ from pricing.prices import PriceTable
 
 from .fit import FEATURES, Fit, fit_model
 
-LINES = ("reads", "writes", "rewrites", "lifetime", "fetch", "tiers")
+LINES = ("reads", "writes", "rewrites", "lifetime", "keep_warm", "fetch", "tiers")
 LINE_LABELS = {
     "reads": "reads avoided",
     "writes": "writes avoided",
     "rewrites": "cache rewrites caused",
     "lifetime": "cache lifetime",
+    "keep_warm": "keep-warm",
     "fetch": "fetch-backs",
     "tiers": "price tiers",
 }
 REASONS = {
     "unpriced": "not priced (not answered by Anthropic, or a model or region the price table lacks)",
+    "reread_unpriced": "keep-warm re-reads of a model or region the price table lacks",
     "unmeasured": "could not be paired with the previous request",
     "miss": "the cache missed for an unknown reason",
     "unsized": "something it removed has no known size",
@@ -159,7 +168,8 @@ def compaction_limits(segments: dict, prices: PriceTable) -> dict[str, tuple[int
     return out
 
 
-def build(rows: list[dict], segments: dict, prices: PriceTable, since: float = 0.0) -> Report:
+def build(rows: list[dict], segments: dict, prices: PriceTable, since: float = 0.0,
+          rereads: list[dict] = ()) -> Report:
     by_model_calib = defaultdict(list)
     for r in rows:
         if r["calib"]:
@@ -186,20 +196,43 @@ def build(rows: list[dict], segments: dict, prices: PriceTable, since: float = 0
                 _accumulate(t, r, cur, seg_id)
             prev = cur
 
+    for r in rereads:
+        if r["ts"] >= since:
+            _add_reread(t, _billed(r, prices)[1])
+
     sigma = math.sqrt(sum(fits[m].variance(g) for m, g in t.grads.items() if m in fits))
     return Report(totals=t, sigma=sigma, fits=fits, limits={m: {"tokens": v[0], "source": v[1]}
                                                              for m, v in limits.items()},
                   prices=prices.describe(), built_at=time.time())
 
 
+def _billed(r: dict, prices: PriceTable):
+    """(rates, input-side cost) of a request or re-read; (None, None) if the table can't price it."""
+    P = r["input"] + r["read"] + r["w1h"] + r["w5m"]
+    rates = prices.rates(r["model"], speed=r["speed"], geo=r["geo"], prompt_tokens=P)
+    cost = None
+    if rates is not None:
+        cost = (r["input"] * rates.input + r["read"] * rates.read
+                + r["w1h"] * rates.write_1h + r["w5m"] * rates.write_5m) / 1e6
+    retval = (rates, cost)
+    return retval
+
+
+def _add_reread(t: Totals, cost: float | None) -> None:
+    """A re-read is all cost: with keep-warm off it would not exist."""
+    if cost is None:
+        t.excluded["reread_unpriced"][0] += 1
+        return
+    t.on_all += cost
+    t.on_compared += cost
+    t.lines["keep_warm"] -= cost
+
+
 def _row(r, prev, fits, limits, prices, past_limit) -> dict:
     """Everything about one row: billed cost, and the comparison if it can be made."""
-    out = {"r": r, "past_limit": past_limit, "reason": None, "on": None, "sizes": None}
+    rates, on = _billed(r, prices) if r["priced"] else (None, None)
+    out = {"r": r, "past_limit": past_limit, "reason": None, "on": on, "sizes": None}
     P = r["input"] + r["read"] + r["w1h"] + r["w5m"]
-    rates = prices.rates(r["model"], speed=r["speed"], geo=r["geo"], prompt_tokens=P) if r["priced"] else None
-    if rates is not None:
-        out["on"] = (r["input"] * rates.input + r["read"] * rates.read
-                     + r["w1h"] * rates.write_1h + r["w5m"] * rates.write_5m) / 1e6
 
     kind = r["kind"]
     if kind == "unmeasured":
@@ -291,9 +324,11 @@ def _row(r, prev, fits, limits, prices, past_limit) -> dict:
         lost = "lifetime" if kind == "lapse" else "rewrites"
         lines[lost][0] -= L * (pw - pr) / 1e6
         add(lost, pw - pr, _add(v_do, v_dprev, -1.0))
-    else:   # cold, start
-        off = (r["input"] * off_rates.input + r["read"] * off_rates.read
-               + off_writes(X - r["read"] - r["input"])) / 1e6
+    else:   # cold, start, bridged
+        read_off = min(r["read"], r["ctx_tokens"]) if kind == "bridged" else r["read"]
+        off = (r["input"] * off_rates.input + read_off * off_rates.read
+               + off_writes(X - read_off - r["input"])) / 1e6
+        lines["keep_warm"][0] = (r["read"] - read_off) * (pw - pr) / 1e6
         add("writes", pw, _add(v_do, v_dn))
         add("fetch", -pw, v_f)
 

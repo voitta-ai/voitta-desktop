@@ -9,6 +9,7 @@ across it; nothing is ever guessed in its place.
 
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import threading
@@ -67,6 +68,12 @@ class Ledger:
                                          response_text=response_text, content_type=content_type,
                                          priced=priced, mismatch=mismatch, changes=changes)))
 
+    def reread(self, *, thread: str, session: str, ts: float, sent: dict, response_text: str) -> None:
+        """A billed keep-warm re-read (KeepWarm.on_ping). Never dropped: there is at most one in 55
+        minutes per conversation, and each is a cost."""
+        self._queue.put(("reread", dict(thread=thread, session=session, ts=ts, sent=sent,
+                                        response_text=response_text)))
+
     def _run(self) -> None:
         while True:
             kind, item = self._queue.get()
@@ -77,6 +84,15 @@ class Ledger:
                 continue
             if kind == "report":
                 self._build_queued(item)
+                continue
+            if kind == "reread":
+                try:
+                    data = json.loads(item.pop("response_text"))
+                    self.recorder.reread(**item, usage=data["usage"],
+                                         model=data.get("model") or item["sent"].get("model") or "")
+                except Exception:
+                    self.failed += 1
+                    logger.exception("savings: recording a re-read of %s failed", item["thread"])
                 continue
             if kind == "gap":
                 logger.warning("savings: a request of %s was not recorded (ledger behind)", item)
@@ -125,7 +141,9 @@ class Ledger:
     # rows or prices changed since, queues a rebuild.
 
     def _key(self, period: str) -> tuple:
-        return (self.store.last_row_id(), self.prices.version, int(_period_start(period) // 60))
+        retval = (self.store.last_row_id(), self.store.last_reread_id(), self.prices.version,
+                  int(_period_start(period) // 60))
+        return retval
 
     def report(self, period: str = "7d") -> Report:
         """Build (or reuse) the report for a period, on the calling thread."""
@@ -135,7 +153,7 @@ class Ledger:
             if hit and hit[0] == key:
                 return hit[1]
         rep = build(self.store.all_rows(), self.store.segments(), self.prices.current(),
-                    since=_period_start(period))
+                    since=_period_start(period), rereads=self.store.all_rereads())
         with self._cache_lock:
             self._cache[period] = (key, rep)
         return rep

@@ -16,6 +16,8 @@ class ProxyRequest:
     _json: dict | None = field(default=None, repr=False)
     # Host that answered (set by the proxy once the upstream responds).
     answered_by: str = ""
+    # Forwarded to the upstream with the client's own login, not to an LLM account.
+    as_is: bool = False
 
     @property
     def json(self) -> dict | None:

@@ -11,6 +11,8 @@ Each new request is classified:
   lapse       the cache missed after a pause longer than the lifetime the
               optimizer asked for, but not longer than the client's: with the
               optimizer off it would have hit
+  bridged     with the optimizer off the cache would have expired since the
+              previous request, but keep-warm re-reads kept it alive
   rewrite     the cache missed and the optimizer had changed a message the
               previous request also had: the miss is the optimizer's doing
   miss        the cache missed and the optimizer had changed nothing earlier:
@@ -19,6 +21,9 @@ Each new request is classified:
               rewrote earlier messages, a request was not recorded, or the
               optimizer changed the number of messages); the segment is not
               compared until the next compaction
+
+Keep-warm re-reads (optimizers/keep_warm.py) are stored apart from the rows.
+They only tell the next request how long its cache entry had been idle.
 
 What the optimizer removed is sized on every request as the original body
 minus the sent body, never accumulated, so sizing errors can't add up over a
@@ -37,7 +42,7 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-from .sizes import ZERO, Units, VT_TOOL_RE, block_units, thinking_signatures
+from .sizes import ZERO, Units, VT_TOOL_RE, _json_len, block_units, thinking_signatures
 from .store import Store
 
 logger = logging.getLogger("voitta-desktop.savings")
@@ -142,6 +147,17 @@ def _cache_ttl(body: dict) -> int:
     if not found:
         found = set(markers(body.get("tools"))) | set(markers(body.get("system")))
     retval = 3600 if "1h" in found else 300
+    return retval
+
+
+def _written(usage: dict, ttl: int) -> tuple[int, int]:
+    """Tokens written to the cache with a 1h and a 5m lifetime."""
+    split = usage.get("cache_creation")
+    if isinstance(split, dict):
+        retval = (int(split.get("ephemeral_1h_input_tokens") or 0), int(split.get("ephemeral_5m_input_tokens") or 0))
+    else:
+        cc = int(usage.get("cache_creation_input_tokens") or 0)
+        retval = (cc, 0) if ttl == 3600 else (0, cc)
     return retval
 
 
@@ -266,6 +282,30 @@ class Recorder:
             S["unmeasured"] = "a request was not recorded"
             S["gap"] = True
 
+    def reread(self, *, thread: str, session: str, ts: float, sent: dict, usage: dict, model: str) -> None:
+        """A keep-warm re-read of this thread's last request."""
+        w1h, w5m = _written(usage, _cache_ttl(sent))
+        row = dict(ts=ts, thread=thread, session=session, model=model, speed=usage.get("speed") or "standard",
+                   geo=usage.get("inference_geo") or "", input=int(usage.get("input_tokens") or 0),
+                   read=int(usage.get("cache_read_input_tokens") or 0), w1h=w1h, w5m=w5m,
+                   output=int(usage.get("output_tokens") or 0))
+        S = self._state(thread)
+        state = None
+        if S is not None:
+            S["reread_ts"] = max(ts, S.get("reread_ts", 0))
+            state = {k: v for k, v in S.items() if k != "shapes"}
+        self.store.commit_reread(row, thread, state)
+
+    def _context_tokens(self, sent: dict, dg: _Digests, model: str, prompt: int) -> int:
+        """Tokens of the system prompt and tools, by their share of the body's characters.
+
+        Images and thinking in the messages are left out, so this errs high.
+        """
+        context = _json_len([sent.get("system"), sent.get("tools")])
+        total = context + sum(self._size(m, dg, model).chars for m in sent.get("messages") or [])
+        retval = round(prompt * context / total)
+        return retval
+
     def _size(self, m, dg: _Digests, model: str) -> Units:
         return self._units.get(dg(m), m, model)
 
@@ -304,13 +344,7 @@ class Recorder:
 
         inp = int(u.get("input_tokens") or 0)
         read = int(u.get("cache_read_input_tokens") or 0)
-        split = u.get("cache_creation")
-        if isinstance(split, dict):
-            w1h = int(split.get("ephemeral_1h_input_tokens") or 0)
-            w5m = int(split.get("ephemeral_5m_input_tokens") or 0)
-        else:
-            cc = int(u.get("cache_creation_input_tokens") or 0)
-            w1h, w5m = (cc, 0) if ttl == 3600 else (0, cc)
+        w1h, w5m = _written(u, ttl)
         P = inp + read + w1h + w5m
         C = read + w1h + w5m
 
@@ -325,7 +359,8 @@ class Recorder:
                              "calib", "do_chars", "do_pixels", "do_unknown", "do_think", "do_think_unknown",
                              "dn_chars", "dn_pixels", "dn_unknown", "f_chars", "f_pixels", "f_unknown", "f_out",
                              "f_think", "f_rounds", "fn_chars", "fn_pixels", "fn_unknown", "fn_out", "fn_think",
-                             "fn_rounds", "fn_calls", "fetch_only", "fetch_out"), 0)
+                             "fn_rounds", "fn_calls", "fetch_only", "fetch_out",
+                             "ctx_tokens"), 0)
         row.update(ts=f.ts, thread=f.thread, session=f.session, model=model, speed=speed,
                    geo=u.get("inference_geo") or "", priced=int(f.priced), ttl=ttl, ttl_off=ttl_off,
                    input=inp, read=read, w1h=w1h, w5m=w5m, output=int(u.get("output_tokens") or 0),
@@ -364,12 +399,19 @@ class Recorder:
             fetch = dict(S["fetch"])
             fetch_ids = list(S["fetch_ids"])
             moved = chain_s[n] != S["h_sent"]
-            pause = f.ts - S["ts"]
-            cold = (pause > S.get("ttl_off", S["ttl"]) or h_ctx != S["h_ctx"] or model != S["model"]
+            ttl_prev = S.get("ttl_off", S["ttl"])
+            pause_off = f.ts - S["ts"]                                      # since the previous request
+            pause = min(pause_off, f.ts - S.get("reread_ts", S["ts"]))      # since the entry was last used
+            cold = (pause > ttl_prev or h_ctx != S["h_ctx"] or model != S["model"]
                     or speed != S["speed"])
             hit = read >= S["C"]
-            kind = ("cold" if cold else "warm" if hit else "lapse" if pause > S["ttl"]
-                    else "rewrite" if moved else "miss")
+            if cold:
+                kind = "cold"
+            elif pause_off > ttl_prev:
+                kind = "bridged" if hit or moved else "miss"
+                row["ctx_tokens"] = self._context_tokens(f.sent, dg, model, P)
+            else:
+                kind = "warm" if hit else "lapse" if pause > S["ttl"] else "rewrite" if moved else "miss"
             row.update(moved=int(moved), p_prev=S["P"], c_prev=S["C"])
 
             # Growth: the messages appended since the previous request, as the client sent them.

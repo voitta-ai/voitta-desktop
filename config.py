@@ -221,6 +221,10 @@ def _default_config() -> dict:
             # 5-minute cache writes for headless runs
             # (optimizers/cache_lifetime.py). Independent of "enabled".
             "short_cache": False,
+            # Re-read an idle conversation's cache every 55 minutes, up to 8
+            # times (optimizers/keep_warm.py). Sends requests on the
+            # person's own login. Independent of "enabled".
+            "keep_warm": False,
         },
         "bash": {
             "strip_ansi": True,

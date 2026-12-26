@@ -632,6 +632,7 @@ function loadProxy() {
   document.getElementById('optimizer_enabled').checked = !!opt.enabled;  // default false
   document.getElementById('optimizer_haiku_only').checked = !!opt.haiku_only;
   document.getElementById('optimizer_short_cache').checked = !!opt.short_cache;  // default false
+  document.getElementById('optimizer_keep_warm').checked = !!opt.keep_warm;  // default false
 
   var bash = config.bash || {};
   document.getElementById('bash_strip_ansi').checked = bash.strip_ansi !== false;       // default true
@@ -684,6 +685,7 @@ function collectAll() {
     enabled: document.getElementById('optimizer_enabled').checked,
     haiku_only: document.getElementById('optimizer_haiku_only').checked,
     short_cache: document.getElementById('optimizer_short_cache').checked,
+    keep_warm: document.getElementById('optimizer_keep_warm').checked,
   };
   config.bash = {
     strip_ansi: document.getElementById('bash_strip_ansi').checked,
@@ -1426,7 +1428,7 @@ function _usd(v) {
 function _savingsHeadline(sv) {
   if (!sv || sv.state === 'unavailable') return { label: 'OPTIMIZER', value: 'not measured', cls: 'plain' };
   if (sv.state === 'building') return { label: 'OPTIMIZER', value: 'measuring…', cls: 'plain' };
-  if (!sv.compared) return { label: 'OPTIMIZER · 7D', value: 'nothing compared yet', cls: 'plain' };
+  if (!sv.compared && !sv.net) return { label: 'OPTIMIZER · 7D', value: 'nothing compared yet', cls: 'plain' };
   var band = sv.sigma >= 0.005 ? ' ± $' + sv.sigma.toFixed(2) : '';
   return { label: (sv.net >= 0 ? 'SAVED' : 'COST') + ' · 7D',
            value: _usd(sv.net) + band, cls: sv.net >= 0 ? '' : 'cost' };
@@ -1458,7 +1460,7 @@ function _renderSavings(sv) {
     return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + _svgEsc(a) + '</td><td class="num">' + _svgEsc(b) + '</td></tr>';
   };
   h += '<table class="sv-table">';
-  h += row('Net effect on the bill', sv.compared ? _usd(sv.net) + (sv.sigma >= 0.005 ? ' ± $' + sv.sigma.toFixed(2) : '') : '—', 'sv-total');
+  h += row('Net effect on the bill', sv.compared || sv.net ? _usd(sv.net) + (sv.sigma >= 0.005 ? ' ± $' + sv.sigma.toFixed(2) : '') : '—', 'sv-total');
   (sv.lines || []).forEach(function(l) { h += row('  ' + l.label, _usd(l.usd)); });
   h += row('Requests compared', sv.compared + ' of ' + sv.requests +
            ' ($' + sv.on_compared.toFixed(2) + ' of $' + sv.on_all.toFixed(2) + ' billed)');

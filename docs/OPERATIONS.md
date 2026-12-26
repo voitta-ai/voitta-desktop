@@ -498,13 +498,21 @@ prices and the size-to-token conversion apply to the whole history:
   back and fetched-back content taken out, following the cache rules: a hit
   would have read everything previously cached; a cold request would have
   written it. `net = off − on`, split into reads avoided, writes avoided,
-  cache rewrites caused, cache lifetime, fetch-backs and price tiers, which
-  add up to net exactly.
+  cache rewrites caused, cache lifetime, keep-warm, fetch-backs and price
+  tiers, which add up to net exactly.
 - **Cache lifetime.** Where the proxy replaced the client's 1h cache markers
   with 5m ones, off is priced with the client's: the same tokens written at
   the 1h rate. After a pause between 5 minutes and 1 hour the short entry has
   expired and the prompt is written again; off would have read it, so that
   request counts as a loss on this line.
+- **Keep-warm.** Every re-read is a cost with nothing on the off side, also
+  when nobody comes back or the cache was already gone. When a request comes
+  later after the previous one than the client's cache lifetime and re-reads
+  kept the cache alive, off writes the messages again at the client's rate.
+  Off is assumed to still read the system prompt and tools, because another
+  session may have kept them cached; that is the conservative case, and only
+  the messages are credited. Their tokens are estimated from their share of
+  the request's characters.
 - **Not compared, and counted with the reason:** requests not answered by
   Anthropic or of a model/region the price table lacks; cache misses with no
   trim to explain them; requests after the client rewrote history (until the

@@ -20,7 +20,7 @@ def short_line(s: dict) -> str:
     """'net −$12.30 ± $0.40 (7d)', for one-line displays."""
     if s.get("state") != "ready":
         return "measuring…" if s.get("state") == "building" else "not measured"
-    if not s.get("compared"):
+    if not s.get("compared") and not s.get("net"):
         return "nothing compared yet"
     net = s["net"]
     sign = "+" if net >= 0 else "−"

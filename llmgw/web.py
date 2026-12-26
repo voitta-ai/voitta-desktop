@@ -27,7 +27,7 @@ from aiohttp import web
 
 from . import config, conversations, images, oauth, providers, window_header
 from .context import ContextRecorder
-from .router import _SAFE_ID, Router, RoutingJournal
+from .router import _SAFE_ID, GatewayError, Router, RoutingJournal
 from .store import AS_IS, AccountStore, SessionPicks, public_view
 
 log = logging.getLogger("voitta-desktop.llm")
@@ -467,6 +467,15 @@ class LlmAccounts:
             self.picks.set(session_id, account_id)
         log.info("window %s: %s", session_id[:8], account_id or "default")
         return web.json_response(self._llm_view(session_id))
+
+    def is_as_is(self, session_id: str) -> bool:
+        """Whether this window's requests now go out with Claude Code's own login."""
+        try:
+            account, _ = self.router.resolve(session_id)
+        except GatewayError:
+            return False
+        retval = account["kind"] == "as_is"
+        return retval
 
     def record_context(self, headers: dict, system, tools, model):
         """The tracker's listener: keep this window's system prompt and tools."""

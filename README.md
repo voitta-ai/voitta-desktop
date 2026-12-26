@@ -247,10 +247,20 @@ one-hour prompt cache, written at 2x the input price; this asks for the
 five-minute one, written at 1.25x, in `claude -p` runs.
 Interactive windows are left alone, and with an API key there is nothing to
 change. One pause of five minutes to an hour inside such a run rewrites its
-prompt and usually costs more than the setting saved. Its effect on the bill has not been
-measured live yet.
+prompt and usually costs more than the setting saved.
 
-While it is on, Settings → Info shows what it actually did to the bill over
+**Keep idle conversations warm** (Settings, off by default) is for the windows
+you type in. While an open Claude Code window is idle, it re-sends that
+conversation's last request every 55 minutes, up to 8 times, asking for no
+output, so the one-hour cache does not expire and your next message does not
+pay to write the whole prompt again. These requests use your own login and are
+billed even if you never come back; check that your plan allows them. They
+stop when the window closes, and nothing is kept warm across a restart of the
+app.
+
+Neither setting's effect on the bill has been measured live yet.
+
+While any of these is on, Settings → Info shows what they did to the bill over
 the last 7 days, measured from the usage Anthropic reports for each request:
 the cost as billed against the cost of the same requests with nothing removed,
 at the list prices on Anthropic's pricing page (read once at startup). Click
