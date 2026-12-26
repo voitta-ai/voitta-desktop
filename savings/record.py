@@ -8,6 +8,9 @@ Each new request is classified:
               gap was longer than the cache lifetime, or the system prompt,
               tools, model or speed changed
   warm        the cache hit: read >= previous read + previous writes
+  lapse       the cache missed after a pause longer than the lifetime the
+              optimizer asked for, but not longer than the client's: with the
+              optimizer off it would have hit
   rewrite     the cache missed and the optimizer had changed a message the
               previous request also had: the miss is the optimizer's doing
   miss        the cache missed and the optimizer had changed nothing earlier:
@@ -119,7 +122,11 @@ def _context_hash(body: dict) -> str:
 
 
 def _cache_ttl(body: dict) -> int:
-    """Lifetime of the request's cache entries in seconds: 1h if any marker asks for it."""
+    """Lifetime in seconds of the cache entries for the request's messages.
+
+    From the markers in ``messages``; from those on the system prompt and tools
+    if ``messages`` has none. 1h if any of them asks for it.
+    """
     def markers(items):
         for i in items if isinstance(items, list) else []:
             if isinstance(i, dict):
@@ -128,11 +135,14 @@ def _cache_ttl(body: dict) -> int:
                     yield cc.get("ttl", "5m")
                 if i.get("type") == "tool_result":
                     yield from markers(i.get("content"))
-    found = set(markers(body.get("tools"))) | set(markers(body.get("system")))
+    found = set()
     for m in body.get("messages") or []:
         if isinstance(m, dict):
             found |= set(markers(m.get("content")))
-    return 3600 if "1h" in found else 300
+    if not found:
+        found = set(markers(body.get("tools"))) | set(markers(body.get("system")))
+    retval = 3600 if "1h" in found else 300
+    return retval
 
 
 def _first_user_text(body: dict) -> str:
@@ -290,6 +300,7 @@ class Recorder:
         model = f.model or f.original.get("model") or ""
         speed = u.get("speed") or "standard"
         ttl = _cache_ttl(f.sent)
+        ttl_off = max(ttl, _cache_ttl(f.original))      # with the client's own markers
 
         inp = int(u.get("input_tokens") or 0)
         read = int(u.get("cache_read_input_tokens") or 0)
@@ -316,9 +327,9 @@ class Recorder:
                              "f_think", "f_rounds", "fn_chars", "fn_pixels", "fn_unknown", "fn_out", "fn_think",
                              "fn_rounds", "fn_calls", "fetch_only", "fetch_out"), 0)
         row.update(ts=f.ts, thread=f.thread, session=f.session, model=model, speed=speed,
-                   geo=u.get("inference_geo") or "", priced=int(f.priced), ttl=ttl, input=inp, read=read,
-                   w1h=w1h, w5m=w5m, output=int(u.get("output_tokens") or 0), mismatch=f.mismatch or "",
-                   attrib={}, fetch_model="", fetch_speed="")
+                   geo=u.get("inference_geo") or "", priced=int(f.priced), ttl=ttl, ttl_off=ttl_off,
+                   input=inp, read=read, w1h=w1h, w5m=w5m, output=int(u.get("output_tokens") or 0),
+                   mismatch=f.mismatch or "", attrib={}, fetch_model="", fetch_speed="")
         closed = None
         seg_no = S["seg_no"] if S else 0
         unmeasured = S.get("unmeasured") if S else None
@@ -353,9 +364,12 @@ class Recorder:
             fetch = dict(S["fetch"])
             fetch_ids = list(S["fetch_ids"])
             moved = chain_s[n] != S["h_sent"]
-            cold = (f.ts - S["ts"] > S["ttl"] or h_ctx != S["h_ctx"] or model != S["model"] or speed != S["speed"])
+            pause = f.ts - S["ts"]
+            cold = (pause > S.get("ttl_off", S["ttl"]) or h_ctx != S["h_ctx"] or model != S["model"]
+                    or speed != S["speed"])
             hit = read >= S["C"]
-            kind = "cold" if cold else "warm" if hit else "rewrite" if moved else "miss"
+            kind = ("cold" if cold else "warm" if hit else "lapse" if pause > S["ttl"]
+                    else "rewrite" if moved else "miss")
             row.update(moved=int(moved), p_prev=S["P"], c_prev=S["C"])
 
             # Growth: the messages appended since the previous request, as the client sent them.
@@ -439,7 +453,7 @@ class Recorder:
         state = {
             "segment": segment_id, "seg_no": seg_no, "unmeasured": unmeasured,
             "n": len(orig), "h_orig": chain_o[-1], "h_sent": chain_s[-1], "h_ctx": h_ctx,
-            "ts": f.ts, "P": P, "C": C, "ttl": ttl, "model": model, "speed": speed,
+            "ts": f.ts, "P": P, "C": C, "ttl": ttl, "ttl_off": ttl_off, "model": model, "speed": speed,
             "out": int(u.get("output_tokens") or 0) if f.complete else None, "out_think": out_think,
             "fetch_only": bool(f.tool_names) and all(VT_TOOL_RE.match(t or "") for t in f.tool_names),
             "fetch": fetch, "fetch_ids": fetch_ids[-500:], "thinking": thinking,

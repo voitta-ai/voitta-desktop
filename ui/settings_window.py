@@ -354,6 +354,7 @@ class SettingsWindowMixin:
         opt_cfg = new_config.get("optimizer", {})
         self._optimizer_pipeline.enabled = bool(opt_cfg.get("enabled", False))
         self._optimizer_pipeline.haiku_only = bool(opt_cfg.get("haiku_only", False))
+        self._cache_lifetime.enabled = bool(opt_cfg.get("short_cache", False))
 
         bash_cfg = new_config.get("bash", {})
         self._bash_compressor.strip_ansi = bool(bash_cfg.get("strip_ansi", True))

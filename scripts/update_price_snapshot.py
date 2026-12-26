@@ -24,8 +24,8 @@ from pricing.prices import PRICING_URL, SNAPSHOT_PATH, _fetch_page, _to_json, pa
 CONTEXT_WINDOWS = {
     **{m: 1_000_000 for m in (
         "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1",
-        "claude-fable-5", "claude-mythos-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
-        "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6",
+        "claude-fable-5", "claude-mythos-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
+        "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6",
         "claude-haiku-5-5")},
     "claude-haiku-4-5": 200_000,
 }

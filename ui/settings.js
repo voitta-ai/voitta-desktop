@@ -631,6 +631,7 @@ function loadProxy() {
   var opt = config.optimizer || {};
   document.getElementById('optimizer_enabled').checked = !!opt.enabled;  // default false
   document.getElementById('optimizer_haiku_only').checked = !!opt.haiku_only;
+  document.getElementById('optimizer_short_cache').checked = !!opt.short_cache;  // default false
 
   var bash = config.bash || {};
   document.getElementById('bash_strip_ansi').checked = bash.strip_ansi !== false;       // default true
@@ -682,6 +683,7 @@ function collectAll() {
   config.optimizer = {
     enabled: document.getElementById('optimizer_enabled').checked,
     haiku_only: document.getElementById('optimizer_haiku_only').checked,
+    short_cache: document.getElementById('optimizer_short_cache').checked,
   };
   config.bash = {
     strip_ansi: document.getElementById('bash_strip_ansi').checked,
