@@ -1,4 +1,4 @@
-"""savings.db: one row per request, the segments they belong to, and each thread's state.
+"""savings.db: one row per request, one per keep-warm re-read, the segments they belong to, and each thread's state.
 
 Rows hold raw facts only — billed token counts and content sizes. Prices, the
 estimator's coefficients and the compaction limits are applied when a report
@@ -29,7 +29,10 @@ ROW_FIELDS = (
     "fn_chars", "fn_pixels", "fn_unknown", "fn_out", "fn_think", "fn_rounds",
     "fn_calls", "fetch_only", "fetch_out", "fetch_model", "fetch_speed",
     "attrib", "mismatch",
+    # bridged requests: estimated tokens of the system prompt and tools
+    "ctx_tokens",
 )
+REREAD_FIELDS = ("ts", "thread", "session", "model", "speed", "geo", "input", "read", "w1h", "w5m", "output")
 _TEXT = {"thread", "session", "segment", "model", "speed", "geo", "kind", "fetch_model", "fetch_speed",
          "attrib", "mismatch"}
 
@@ -46,6 +49,10 @@ CREATE TABLE IF NOT EXISTS rows (
 );
 CREATE INDEX IF NOT EXISTS rows_segment ON rows(segment, id);
 CREATE INDEX IF NOT EXISTS rows_ts ON rows(ts);
+CREATE TABLE IF NOT EXISTS rereads (
+    id INTEGER PRIMARY KEY,
+    {", ".join(f"{f} {_column_type(f)}" for f in REREAD_FIELDS)}
+);
 CREATE TABLE IF NOT EXISTS segments (
     id TEXT PRIMARY KEY,
     thread TEXT, session TEXT, model TEXT,
@@ -114,6 +121,22 @@ class Store:
                 raise
         return cur.lastrowid
 
+    def commit_reread(self, reread: dict, thread_id: str, state: dict | None) -> None:
+        """Store one keep-warm re-read, and the thread's state if it has one, atomically."""
+        cols = ", ".join(REREAD_FIELDS)
+        marks = ", ".join("?" for _ in REREAD_FIELDS)
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute(f"INSERT INTO rereads ({cols}) VALUES ({marks})",
+                                 [reread[f] for f in REREAD_FIELDS])
+                if state is not None:
+                    self._db.execute("UPDATE threads SET state = ? WHERE id = ?", (json.dumps(state), thread_id))
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
     def thread_state(self, thread_id: str) -> dict | None:
         with self._lock:
             r = self._db.execute("SELECT state FROM threads WHERE id = ?", (thread_id,)).fetchone()
@@ -125,6 +148,18 @@ class Store:
         with self._lock:
             r = self._db.execute("SELECT MAX(id) AS m FROM rows").fetchone()
         return r["m"] or 0
+
+    def last_reread_id(self) -> int:
+        with self._lock:
+            r = self._db.execute("SELECT MAX(id) AS m FROM rereads").fetchone()
+        retval = r["m"] or 0
+        return retval
+
+    def all_rereads(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM rereads ORDER BY id").fetchall()
+        retval = [dict(r) for r in rows]
+        return retval
 
     def all_rows(self, since: float = 0.0) -> list[dict]:
         with self._lock:

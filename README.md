@@ -272,6 +272,32 @@ applies to every `claude -p` run without changing how you start it, and it goes
 back to the one-hour cache for a conversation once that conversation has paused
 for more than five minutes.
 
+**Keep idle conversations warm** (Settings, off by default) is for the windows
+you type in. Claude Code's one-hour cache expires while you are away, and your
+next message then pays to write the whole prompt again. While an open window is
+idle, this re-sends the conversation's last request every 55 minutes, up to 8
+times, asking for no output, so the cache stays. The requests use your own login
+and are billed even if you never come back. They stop when the window closes, and
+nothing is kept warm across a restart of the app.
+
+Anthropic's [consumer terms](https://www.anthropic.com/legal/consumer-terms)
+restrict automated requests that don't use an API key. Check with Anthropic
+before you turn this on with a subscription login.
+
+In live tests on an API key with the one-hour cache, on conversations below
+200,000 tokens:
+
+- After a break of about two hours, the first message cost 85% less on Sonnet
+  5.5 and 86% less on Opus 5.6, with the two re-reads included.
+- It helps most when you come back to ask about earlier material. If a lot of
+  new work follows a break, a smaller conversation (`/compact`) can cost less.
+
+It does nothing for a conversation that Claude Code compacts while idle. By
+default that happens after about 54 minutes, from 200,000 tokens up, just before
+the first re-read. `"idleCompaction": false` in Claude Code's `settings.json`
+turns it off. Details are in
+[issue #19](https://github.com/voitta-ai/voitta-desktop/issues/19).
+
 ## Setup
 
 ### 1. Install

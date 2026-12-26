@@ -14,9 +14,10 @@ MODES
            headless runs, one-hour again after a pause
   short!   the same in every thread, interactive ones included
   warmN    one-hour writes, and the proxy re-reads an idle interactive
-           conversation every 55 minutes, at most N times (not built: a
-           price for a proposal). Every conversation is charged its N
-           re-reads after its last request too.
+           conversation every 55 minutes, at most N times. warm8 is what
+           optimizers/keep_warm.py does. Every conversation is charged its
+           N re-reads after its last request too, as if its window stayed
+           open; the app stops when the window closes.
   keepN    5-minute writes in interactive threads, and the proxy re-reads an
            idle conversation every 4.5 minutes, at most N times (not built).
            Charged the same way.
