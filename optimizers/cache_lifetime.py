@@ -6,19 +6,21 @@ five-minute lifetime costs 1.25x, and every read restarts it, so a run whose
 requests start less than five minutes apart gets the same cache hits for less.
 (With an API key Claude Code already asks for five minutes: nothing changes.)
 
-Only threads that no person paces are changed: headless runs (``claude -p``)
-and sub-agents. (Claude Code 2.1.358 already asks for five minutes in
-sub-agents, so there it changes nothing.) An interactive window waits for its
-person, and one pause of over five minutes rewrites the whole prompt, so it
-keeps the client's markers.
+Only headless runs (``claude -p``) are changed. An interactive window waits for
+its person, and one pause of over five minutes rewrites the whole prompt, so it
+keeps the client's markers. (Sub-agents need nothing: Claude Code 2.1.358 asks
+for five minutes there itself.)
 
 Only the markers in ``messages`` change. Those on the system prompt and tools
 stay as sent: other sessions share that prefix, and the API wants longer
 lifetimes before shorter ones. Markers are not content, so the model sees the
 same prompt and no tool call or thinking block is affected.
 
-A thread that does pause past five minutes (a long build, say) pays one
-rewrite; from that request on it keeps the client's one-hour markers.
+A thread that pauses for five minutes to an hour (a long build, a slow
+sub-agent, a later ``--continue``) pays for a rewrite that the one-hour cache
+would have avoided, usually more than it had saved. From that request on it
+keeps the client's markers. So does a conversation first seen part way through,
+such as one continued after the app restarted: its pauses are unknown.
 """
 
 import logging
@@ -47,6 +49,11 @@ def _shorten_block(block):
     marker = block.get("cache_control")
     if isinstance(marker, dict) and marker.get("ttl") == "1h":
         retval = dict(block, cache_control=dict(marker, ttl="5m"))
+    source = block.get("source")
+    if isinstance(source, dict):        # a document made of content blocks
+        shortened = _shorten_block(source)
+        if shortened is not source:
+            retval = dict(retval, source=shortened)
     inner = block.get("content")
     if isinstance(inner, list):
         shortened = [_shorten_block(b) for b in inner]
@@ -56,11 +63,17 @@ def _shorten_block(block):
 
 
 def shorten(body: dict) -> dict:
-    """The body with every 1h marker in ``messages`` at 5m; the same object if there is none."""
+    """The body with every 1h marker in ``messages`` at 5m; the same object if there is none.
+
+    A top-level ``cache_control`` marks the last message, so it changes with them.
+    """
     messages = body.get("messages") or []
     shortened = [_shorten_block(m) for m in messages]
     changed = any(a is not b for a, b in zip(shortened, messages))
     retval = dict(body, messages=shortened) if changed else body
+    top = body.get("cache_control")
+    if isinstance(top, dict) and top.get("ttl") == "1h":
+        retval = dict(retval, cache_control=dict(top, ttl="5m"))
     return retval
 
 
@@ -73,15 +86,11 @@ class CacheLifetime(Middleware):
         # thread id -> (start of its last request, it has paused past five minutes)
         self._threads: dict[str, tuple[float, bool]] = {}
 
-    def _applies(self, request: ProxyRequest, thread: str) -> bool:
-        conv = self.tracker.conversations.get(thread)
-        is_subagent = bool(conv and conv.agent_id)
-        retval = is_subagent or is_headless(request.headers)
-        return retval
-
-    def _paused(self, thread: str, now: float) -> bool:
-        """Record this request; True once the thread has let a five-minute entry lapse."""
-        last, paused = self._threads.pop(thread, (now, False))
+    def _paused(self, thread: str, messages: list, now: float) -> bool:
+        """Record this request; True once the thread has let a five-minute entry lapse,
+        or if it was already under way when first seen."""
+        under_way = any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages)
+        last, paused = self._threads.pop(thread, (now, under_way))
         retval = paused or now - last > SHORT_S
         self._threads[thread] = (now, retval)
         if len(self._threads) > _MAX_THREADS:
@@ -92,11 +101,11 @@ class CacheLifetime(Middleware):
         if not self.enabled or request.path.split("?")[0] != "/v1/messages":
             return request
         body = request.json
-        if not body or not body.get("messages"):
+        if not body or not isinstance(body.get("messages"), list) or not body["messages"]:
             return request
         sid = request.headers.get("X-Claude-Code-Session-Id", "")
         thread = self.tracker.peek_thread_id(sid, body)
-        if not sid or not self._applies(request, thread) or self._paused(thread, time.time()):
+        if not sid or not is_headless(request.headers) or self._paused(thread, body["messages"], time.time()):
             return request
         shortened = shorten(body)
         if shortened is not body:

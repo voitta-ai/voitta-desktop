@@ -244,10 +244,10 @@ are kept.
 A separate setting, **Five-minute cache for unattended runs** (Settings, off by
 default), edits no content. On a subscription login Claude Code asks for the
 one-hour prompt cache, written at 2x the input price; this asks for the
-five-minute one, written at 1.25x, in `claude -p` runs and sub-agents.
+five-minute one, written at 1.25x, in `claude -p` runs.
 Interactive windows are left alone, and with an API key there is nothing to
-change. One pause of over five minutes inside such a run rewrites its prompt
-and can cost more than the setting saved. Its effect on the bill has not been
+change. One pause of five minutes to an hour inside such a run rewrites its
+prompt and usually costs more than the setting saved. Its effect on the bill has not been
 measured live yet.
 
 While it is on, Settings → Info shows what it actually did to the bill over
