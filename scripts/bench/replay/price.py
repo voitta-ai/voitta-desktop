@@ -4,14 +4,14 @@
     python price.py --json off,short TRANSCRIPT.jsonl [...]
 
 Reads only the billed usage, model and time of each request in a transcript,
-so it works on any Claude Code version, never touches message text and makes
-no API calls. (sim.py replays content through the optimizers and needs the
+and the length of the first prompt, so it works on any Claude Code version and
+makes no API calls. (sim.py replays content through the optimizers and needs the
 api-request records of older clients.)
 
 MODES
   off      the client's own markers
   short    what optimizers/cache_lifetime.py does: 5-minute writes for
-           headless runs and sub-agents, one-hour again after a pause
+           headless runs, one-hour again after a pause
   short!   the same in every thread, interactive ones included
   warmN    one-hour writes, and the proxy re-reads an idle interactive
            conversation every 55 minutes, at most N times (not built: a
@@ -29,6 +29,12 @@ TWO NUMBERS
                "off" is the bill itself. A cache miss the model cannot explain
                stays as billed in every mode.
 
+WHAT IT CANNOT SEE
+  Requests that a transcript does not record (compaction is one), cache entries
+  shared between runs, and proxy restarts. After a pause of over an hour "model
+  error" assumes the system prompt was still cached, which holds only if
+  another session used it meanwhile.
+
 Costs are totals (input, cache, output) at list prices from pricing/prices.py.
 """
 import json
@@ -41,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirna
 from pricing.prices import PRICES  # noqa: E402
 
 SHORT_S, LONG_S, PING_S, KEEP_S = 300, 3600, 3300, 270
+CHARS_PER_TOKEN = 3.5
 HIT = 0.97      # a read of at least this share of the previous prompt is a full hit
 
 
@@ -49,11 +56,23 @@ def _ts(entry) -> float:
     return retval
 
 
+def _length(x) -> int:
+    retval = 0
+    if isinstance(x, str):
+        retval = len(x)
+    elif isinstance(x, list):
+        retval = sum(_length(i) for i in x)
+    elif isinstance(x, dict):
+        retval = sum(_length(v) for v in x.values())
+    return retval
+
+
 def threads(path: str) -> list[dict]:
     """The transcript's threads, each {paced: a person paces it, requests: [...]}."""
     found: dict[str, dict] = {}
     seen: dict[str, dict] = {}
     before: dict[str, float] = {}
+    opening: dict[str, int] = {}            # characters in the messages before the first reply
     with open(path, encoding="utf-8") as f:
         for line in f:
             try:
@@ -65,6 +84,9 @@ def threads(path: str) -> list[dict]:
             agent = e.get("agentId") or ("side" if e.get("isSidechain") else "")
             if e["type"] != "assistant":
                 before[agent] = _ts(e)
+                if agent not in found:
+                    content = (e.get("message") or {}).get("content") if e["type"] == "user" else e.get("attachment")
+                    opening[agent] = opening.get(agent, 0) + _length(content)
                 continue
             m = e.get("message") or {}
             u = m.get("usage") or {}
@@ -84,7 +106,8 @@ def threads(path: str) -> list[dict]:
                  "read": u.get("cache_read_input_tokens") or 0, "w1": w1, "w5": w5,
                  "out": u.get("output_tokens") or 0}
             seen[m.get("id")] = r
-            t = found.setdefault(agent, {"paced": not agent and e.get("entrypoint") != "sdk-cli", "requests": []})
+            t = found.setdefault(agent, {"paced": not agent and e.get("entrypoint") != "sdk-cli", "requests": [],
+                                         "opening": opening.get(agent, 0) / CHARS_PER_TOKEN})
             t["requests"].append(r)
     retval = list(found.values())
     return retval
@@ -126,6 +149,17 @@ def _ping(r: dict, n: int) -> dict:
     return retval
 
 
+def _split_first(thread: dict) -> tuple[float, float]:
+    """(tokens of the system prompt and tools, message tokens the first request wrote).
+
+    Usage does not separate them, so the second is estimated from the first prompt's length.
+    """
+    first = thread["requests"][0]
+    messages = min(thread["opening"], first["w1"])
+    retval = (first["read"] + first["w1"] + first["w5"] - messages, messages)
+    return retval
+
+
 def apply(mode: str, thread: dict) -> tuple[list[dict], dict]:
     """(rows as the mode would bill them, {requests whose cache was lost or kept by the mode})."""
     parts = mode.split("+")
@@ -133,13 +167,15 @@ def apply(mode: str, thread: dict) -> tuple[list[dict], dict]:
     warm = next((int(p[4:]) for p in parts if re.fullmatch(r"warm\d+", p)), 0) if thread["paced"] else 0
     keep = next((int(p[4:]) for p in parts if re.fullmatch(r"keep\d+", p)), 0) if thread["paced"] else 0
     short = short and not keep
+    base, opening = _split_first(thread)
     rows, note = [], {"lost": 0, "kept": 0, "pings": 0}
     prev, live_short = None, short
     for r in thread["requests"]:
         new = dict(r)
         long_writes = r["w1"] > 0 or r["w5"] == 0
         if prev is None or not long_writes:
-            # The first request's write includes the system prompt, whose markers stay at 1h.
+            if prev is None and (live_short or keep):       # the system prompt's markers stay at 1h
+                new["w5"], new["w1"] = r["w5"] + opening, r["w1"] - opening
             rows.append(new)
             prev = r
             continue
@@ -149,7 +185,7 @@ def apply(mode: str, thread: dict) -> tuple[list[dict], dict]:
         if live_short:
             if gap > SHORT_S:
                 if full_hit:                 # the hour-long entry would have hit; the short one has gone
-                    new["read"] = min(thread["requests"][0]["read"], cached)
+                    new["read"] = min(base, cached)
                     new["w1"] = cached - new["read"]
                     note["lost"] += 1
                 live_short = False
@@ -161,7 +197,7 @@ def apply(mode: str, thread: dict) -> tuple[list[dict], dict]:
                 rows.append(_ping(prev, n))
                 note["pings"] += n
             if full_hit and gap > n * KEEP_S + SHORT_S:
-                new["read"] = min(thread["requests"][0]["read"], cached)
+                new["read"] = min(base, cached)
                 note["lost"] += 1
             new["w5"], new["w1"] = cached - new["read"], 0
         if warm and gap > PING_S:
