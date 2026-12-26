@@ -246,7 +246,7 @@ default), edits no content. On a subscription login Claude Code asks for the
 one-hour prompt cache, written at 2x the input price; this asks for the
 five-minute one, written at 1.25x, in `claude -p` runs.
 Interactive windows are left alone, and with an API key there is nothing to
-change. One pause of five minutes to an hour inside such a run rewrites its
+change unless you set `ENABLE_PROMPT_CACHING_1H=1`. One pause of five minutes to an hour inside such a run rewrites its
 prompt and usually costs more than the setting saved.
 
 **Keep idle conversations warm** (Settings, off by default) is for the windows
@@ -254,7 +254,10 @@ you type in. While an open Claude Code window is idle, it re-sends that
 conversation's last request every 55 minutes, up to 8 times, asking for no
 output, so the one-hour cache does not expire and your next message does not
 pay to write the whole prompt again. These requests use your own login and are
-billed even if you never come back; check that your plan allows them. They
+billed even if you never come back. Anthropic's
+[consumer terms](https://www.anthropic.com/legal/consumer-terms) restrict
+automated requests that don't use an API key, so check with Anthropic before
+you turn this on with a subscription login. They
 stop when the window closes, and nothing is kept warm across a restart of the
 app.
 
