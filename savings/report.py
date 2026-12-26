@@ -8,6 +8,8 @@ fetched-back content taken out:
 
 warm / rewrite   off reads everything the previous off prompt had cached,
                  writes only the rest
+lapse            the short cache entry the optimizer asked for expired in a pause
+                 the client's own would have survived: as warm / rewrite
 cold / start     off reads what was read, writes the rest (the cache was cold
                  for both; assumes what was read precedes the first trimmed
                  message, as it does when only the system prompt and tools
@@ -16,12 +18,17 @@ fetch round trip a request that exists only because the previous reply
                  fetched content back costs nothing with the optimizer off,
                  and that reply's output is charged too
 
+Where the optimizer replaced the client's 1h cache markers with 5m ones, off
+writes at the 1h rate.
+
 net = off − on. It is split into lines that add up to it exactly:
 
     reads avoided     removed content not read from the cache
     writes avoided    removed content not written to the cache (cold
                       requests, and new content trimmed before its first send)
     cache rewrites    content written again because a trim broke the cache
+    cache lifetime    5m writes instead of the client's 1h ones, less the prompts
+                      written again after a pause only the 1h entry survives
     fetch-backs       fetched-back content read, written, and its round trips
     price tiers       the off prompt priced in another tier (Haiku 5.5's
                       long-prompt rate) or a mix of 5m/1h writes
@@ -48,11 +55,12 @@ from pricing.prices import PriceTable
 
 from .fit import FEATURES, Fit, fit_model
 
-LINES = ("reads", "writes", "rewrites", "fetch", "tiers")
+LINES = ("reads", "writes", "rewrites", "lifetime", "fetch", "tiers")
 LINE_LABELS = {
     "reads": "reads avoided",
     "writes": "writes avoided",
     "rewrites": "cache rewrites caused",
+    "lifetime": "cache lifetime",
     "fetch": "fetch-backs",
     "tiers": "price tiers",
 }
@@ -70,6 +78,10 @@ def _vec(r: dict, prefix: str, think: bool = True, fetch: bool = False) -> list[
     if fetch:
         return [r[prefix + "chars"], r[prefix + "pixels"], r[prefix + "out"], r[prefix + "think"], r[prefix + "rounds"]]
     return [r[prefix + "chars"], r[prefix + "pixels"], 0, r[prefix + "think"] if think else 0, 0]
+
+
+# Stands in for a model without a fit: sizes only rows where nothing was removed or fetched back.
+NO_FIT = Fit(model="", n=0, coef=[None] * len(FEATURES), cov=[])
 
 
 def _add(a, b, k=1.0):
@@ -195,7 +207,9 @@ def _row(r, prev, fits, limits, prices, past_limit) -> dict:
         return out
 
     # Sizes in tokens (needed by the next row too, so computed even for rows left out).
-    fit = fits.get(r["model"])
+    # ttl_off is NULL on rows recorded before it was kept; those are reported as they were then.
+    legacy = r["ttl_off"] is None
+    fit = fits.get(r["model"]) or (None if legacy else NO_FIT)
     v_do = [r["do_chars"], r["do_pixels"], 0, r["do_think"], 0]
     v_dn = [r["dn_chars"], r["dn_pixels"], 0, 0, 0]
     v_f = [r["f_chars"], r["f_pixels"], r["f_out"], r["f_think"], r["f_rounds"]]
@@ -224,18 +238,31 @@ def _row(r, prev, fits, limits, prices, past_limit) -> dict:
     if kind == "miss":
         out["reason"] = "miss"
         return out
-    if fit is None:
+    if fit is None or (fit is NO_FIT and sizes is None):
         out["reason"] = "no_fit"
         return out
-    if sizes is None or (kind in ("warm", "rewrite") and (prev is None or prev["sizes"] is None)):
+    if sizes is None or (kind in ("warm", "rewrite", "lapse") and (prev is None or prev["sizes"] is None)):
         out["reason"] = "unsized"
         return out
 
-    pw = rates.write_1h if r["ttl"] == 3600 else rates.write_5m
+    # Every line but cache lifetime is priced at the client's own write rate.
+    ttl_off = r["ttl"] if legacy else r["ttl_off"]
+    shortened = ttl_off > r["ttl"]
+    pw = rates.write_1h if ttl_off == 3600 else rates.write_5m
     pr = rates.read
     X = P + sizes["do"] + sizes["dn"] - sizes["f"]
     off_rates = prices.rates(r["model"], speed=r["speed"], geo=r["geo"], prompt_tokens=int(X)) or rates
-    pw_off = off_rates.write_1h if r["ttl"] == 3600 else off_rates.write_5m
+    pw_off = off_rates.write_1h if ttl_off == 3600 else off_rates.write_5m
+
+    def off_writes(tokens):
+        """Cost x 1e6 of the off prompt's writes: the billed ones at the client's
+        lifetimes, and the difference in size at the lifetime of its messages."""
+        retval = tokens * pw_off
+        if not legacy:
+            w5m_rate = pw_off if shortened else off_rates.write_5m
+            retval = (r["w1h"] * off_rates.write_1h + r["w5m"] * w5m_rate
+                      + (tokens - r["w1h"] - r["w5m"]) * pw_off)
+        return retval
 
     # Each line as (scalar $, gradient over the fit's coefficients in $ per unit).
     lines = {k: [0.0, list(ZERO5)] for k in LINES}
@@ -243,25 +270,30 @@ def _row(r, prev, fits, limits, prices, past_limit) -> dict:
     def add(line, usd_per_token, vec):
         lines[line][1] = _add(lines[line][1], vec, usd_per_token / 1e6)
 
-    if kind in ("warm", "rewrite"):
+    if shortened:
+        lines["lifetime"][0] = r["w5m"] * (rates.write_1h - rates.write_5m) / 1e6
+
+    if kind in ("warm", "rewrite", "lapse"):
         ps = prev["sizes"]
         L = max(0, r["c_prev"] - r["read"])
         d_prev = ps["do"] + ps["dn"]
         v_dprev = _add(ps["v_do"], ps["v_dn"])
         read_off = r["read"] + L + d_prev - ps["f"]
         w_off = X - read_off - r["input"]
-        off = (r["input"] * off_rates.input + read_off * off_rates.read + w_off * pw_off) / 1e6
+        off = (r["input"] * off_rates.input + read_off * off_rates.read + off_writes(w_off)) / 1e6
         add("reads", pr, v_do)
         add("fetch", -pr, ps["v_f"])
         add("writes", pw, v_dn)
         add("fetch", -pw, v_fn)
         # Rewrites: of the L tokens the cache lost, those newly removed are simply gone;
-        # the rest were written again.
-        lines["rewrites"][0] -= L * (pw - pr) / 1e6
-        add("rewrites", pw - pr, _add(v_do, v_dprev, -1.0))
+        # the rest were written again. After a lapse that is the short lifetime's doing,
+        # whatever else changed: there was no entry left for a trim to break.
+        lost = "lifetime" if kind == "lapse" else "rewrites"
+        lines[lost][0] -= L * (pw - pr) / 1e6
+        add(lost, pw - pr, _add(v_do, v_dprev, -1.0))
     else:   # cold, start
         off = (r["input"] * off_rates.input + r["read"] * off_rates.read
-               + (X - r["read"] - r["input"]) * pw_off) / 1e6
+               + off_writes(X - r["read"] - r["input"])) / 1e6
         add("writes", pw, _add(v_do, v_dn))
         add("fetch", -pw, v_f)
 

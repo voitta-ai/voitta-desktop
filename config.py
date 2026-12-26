@@ -218,6 +218,9 @@ def _default_config() -> dict:
             # bill (cache rewrites), see issue #5.
             "enabled": False,
             "haiku_only": False,
+            # 5-minute cache writes for headless runs and sub-agents
+            # (optimizers/cache_lifetime.py). Independent of "enabled".
+            "short_cache": False,
         },
         "bash": {
             "strip_ansi": True,

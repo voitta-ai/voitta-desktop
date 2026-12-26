@@ -168,6 +168,7 @@ class AppBase(MCPLifecycleMixin):
         from middleware.cache_sim import CacheSimulator
         from optimizers import OptimizerPipeline, configure_tool_window
         from optimizers.bash_compress import BashCompressor
+        from optimizers.cache_lifetime import CacheLifetime
         from optimizers.image import ImageOptimizer
         from optimizers.thinking import ThinkingOptimizer
         from optimizers.tool_result import ToolResultOptimizer
@@ -216,6 +217,7 @@ class AppBase(MCPLifecycleMixin):
             tracker=self._tracker,
         )
         configure_tool_window(self._optimizer_pipeline.optimizers, time_cfg)
+        self._cache_lifetime = CacheLifetime(self._tracker, enabled=bool(opt_cfg.get("short_cache", False)))
         self._cache_sim = CacheSimulator(tracker=self._tracker)
         # What the optimizer does to the bill, measured from billed usage.
         # Prices are read once from Anthropic's pricing page, in the background;
@@ -241,6 +243,7 @@ class AppBase(MCPLifecycleMixin):
                 self._request_logger,
                 self._tracker,
                 self._optimizer_pipeline,
+                self._cache_lifetime,
                 self._cache_sim,
             ],
             port=self.llm_proxy_port,
