@@ -1,0 +1,12 @@
+{
+  "name": "voitta-r-d",
+  "owner": { "name": "voitta-ai" },
+  "description": "Experiments from voitta-desktop's r-d folder.",
+  "plugins": [
+    {
+      "name": "refusal-edit",
+      "source": "./refusal-edit",
+      "description": "When the model refuses, explains what stopped the session and where to rewind, puts the prompt back in the box, and can start a fresh session to analyze the stop."
+    }
+  ]
+}
