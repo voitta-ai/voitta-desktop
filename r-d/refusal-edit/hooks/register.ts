@@ -105,9 +105,11 @@ export function recoveryOf(value: unknown): Recovery {
   return value === 'drop' || value === 'keep' ? value : 'rewind'
 }
 
-// Puts the prompt back in the box, below anything already typed there.
-async function fillBox($: EngineInterface, text: string): Promise<void> {
+// Puts the prompt back in the box, below anything already typed there, unless a
+// newer prompt was sent since the refusal.
+async function fillBox($: EngineInterface, text: string, refusedAt: number): Promise<void> {
   const box = await $.prompt.read()
+  if (turns !== refusedAt) return
   await $.prompt.fill(
     box.text.trim() === '' ? { text, mode: 'replace' } : { text: `\n${text}`, mode: 'append' },
   )
@@ -116,9 +118,8 @@ async function fillBox($: EngineInterface, text: string): Promise<void> {
 // Removes the refused exchange from the conversation without a summary. The
 // engine compacts only between turns, so a call made while the turn that ran
 // this is still closing is retried until the session is idle.
-async function dropTurn($: EngineInterface, text: string): Promise<void> {
+async function dropTurn($: EngineInterface, text: string, refusedAt: number): Promise<void> {
   cutAt = text
-  const refusedAt = turns
   try {
     for (let attempt = 0; ; attempt++) {
       if (turns !== refusedAt) throw new Error('a newer prompt was sent')
@@ -137,7 +138,7 @@ async function dropTurn($: EngineInterface, text: string): Promise<void> {
   }
 }
 
-async function refill($: EngineInterface, text: string, mode: Recovery): Promise<void> {
+async function refill($: EngineInterface, text: string, mode: Recovery, refusedAt: number): Promise<void> {
   if (mode === 'rewind') {
     // The built-in rewind: truncates the conversation and refills the box itself.
     try {
@@ -149,9 +150,9 @@ async function refill($: EngineInterface, text: string, mode: Recovery): Promise
     }
   }
   if (mode === 'drop') {
-    await dropTurn($, text)
+    await dropTurn($, text, refusedAt)
   }
-  await fillBox($, text)
+  await fillBox($, text, refusedAt)
 }
 
 // Logs what the skill's script found; a failure is logged and stops nothing.
@@ -183,15 +184,16 @@ function recover(
       $.ui.log('A newer prompt was sent, so the refused one was left as it is.')
       return
     }
-    await refill($, text, mode).catch(error => $.ui.log(String(error)))
+    await refill($, text, mode, refusedAt).catch(error => $.ui.log(String(error)))
   })
 }
 
-// Reports a stop that is still unanswered after STALL_MS with no request running.
-function watch($: EngineInterface, watched: object, skillDir: string): void {
+// Reports a stop that is still unanswered after STALL_MS. A request that is
+// running then gets one more period, and no more: it may be the one that hangs.
+function watch($: EngineInterface, watched: object, skillDir: string, isLast = false): void {
   $.clock.after(STALL_MS, async () => {
     if (stop !== watched) return
-    if (requests > 0) return watch($, watched, skillDir)
+    if (requests > 0 && !isLast) return watch($, watched, skillDir, true)
     stop = null
     $.ui.toast('Safeguards stopped a reply and none has come since. See /refusal-analyze.', { timeoutMs: 12000 })
     await explain($, skillDir)

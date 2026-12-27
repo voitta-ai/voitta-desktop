@@ -29,7 +29,8 @@ says which prompt to go back to, and can start a fresh session that explains
 what happened.
 
 **When it speaks up.** After a refused turn, and when a reply was stopped and
-none has come for 4 minutes (in #717 a reply took up to 204 s). A stop that the
+none has come for 4 minutes, or 8 while another request is running (in #717 a
+reply took up to 204 s). A stop that the
 same model or the fallback model recovers from is left alone.
 
 **What it logs.** The state of the session, what was new in the request before
