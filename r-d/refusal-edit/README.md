@@ -20,10 +20,48 @@ menu covers the toast. Subagent refusals (`e.agentId` set) are ignored.
 `/refusal-test [rewind|drop|keep]` runs the same recovery on your last prompt
 with no real refusal, so every mode can be tried without tripping the classifier.
 
+## When the whole conversation is refused
+
+One refused prompt is easy to edit. In [shmobster#717](https://github.com/voitta-ai/shmobster/issues/717)
+the conversation itself was refused: every later prompt failed, "ho" included,
+because the turn that was stopped first was still in it. For that case the mod
+says which prompt to go back to, and can start a fresh session that explains
+what happened.
+
+**When it speaks up.** After a refused turn, and when a reply was stopped and
+none has come for 4 minutes (in #717 a reply took up to 204 s). A stop that the
+same model or the fallback model recovers from is left alone.
+
+**What it logs.** The state of the session, what was new in the request before
+the first stop (tool names and sizes: suspects, not a cause), the prompt to
+rewind to (time, size, how many back), and the last model that replied. In
+`rewind` mode this is logged before the menu opens. The menu can't be driven by
+a mod, so picking that prompt is up to you.
+
+**`/refusal-analyze`** starts a background session (`claude --bg --safe-mode`)
+that explains the stop, lists the ways through and writes a short handoff from
+git and pull request state. It is answered without a model turn, so it works in
+a session that refuses everything. Open it with the `claude attach` line it
+prints. The new session is given paths only and is told to read metadata only,
+since the flagged text could stop it too. Its Read tool is denied the
+transcript; its Bash tool is held back by the instruction alone.
+
+**Who owns what.** The skillz skill
+[claude-code-safeguard-stop-forensics](https://github.com/voitta-ai/skillz/blob/master/skills/claude-code-safeguard-stop-forensics/SKILL.md)
+owns everything about the transcript's undocumented rows, in its script and its
+text. This mod owns the moment: it notices the stop, runs the script and
+launches the session, which follows the skill. It finds the newest installed
+copy of the skill, or the folder in the `skillDir` option. Skill 1.1.0 (skillz
+bundle 1.285.0) or later prints the suspects and the rewind point; an older one
+gives the state line only. Without the skill, the prompt recovery above still
+works.
+
+The mod never edits the transcript and never rewords what was flagged.
+
 ## Files
 
 ```
-.claude-plugin/plugin.json   manifest + the `recovery` option (userConfig)
+.claude-plugin/plugin.json   manifest + the `recovery` and `skillDir` options (userConfig)
 hooks/hooks.json             { "modules": ["./register.ts"] }
 hooks/register.ts            the mod
 tests/refusal-edit.test.ts   7 tests (claude plugin test)
@@ -57,6 +95,13 @@ and run the tests again.
 
 ## Known gaps
 
+- **No real refusal has been seen by this mod.** `/refusal-analyze` was run in a
+  real session (2.1.358) whose transcript had synthetic stop rows added. That
+  `turn.step` reports `stopReason: "refusal"` for a stop is taken from the API
+  types. The 4-minute stall watch has no test in this folder.
+- **Whether a rewind revives a conversation that refuses everything is
+  unknown.** Nobody tried it in #717. If it fails, start a new session from the
+  analyzer's handoff.
 - **The retry while the refused turn is closing is not tested.** The original
   test simulated "a turn is in flight" by throwing from a hook beneath the mod;
   the current test kit skips a throwing hook instead of passing the error up,

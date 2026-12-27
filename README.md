@@ -129,8 +129,8 @@ Checked on 2026-12-04 with Claude Code 2.1.333 and Voitta Desktop 0.2.9, started
 headless on a scratch home, against fake upstreams. What Claude Code does is
 Anthropic's behavior and may change.
 `r-d/refusal-edit` is a separate experiment, not shipped: after a refusal it
-offers Claude Code's rewind menu or puts the prompt back in the input box, and
-it doesn't switch models.
+offers Claude Code's rewind menu or puts the prompt back in the input box, can
+start a fresh session that explains the stop, and doesn't switch models.
 
 ### See what Claude Code sends
 

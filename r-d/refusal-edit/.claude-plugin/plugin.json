@@ -1,14 +1,24 @@
 {
   "name": "refusal-edit",
-  "version": "0.2.0",
-  "description": "When the model refuses a prompt, explains why and puts the prompt back in the box to edit.",
+  "version": "0.3.0",
+  "description": "When the model refuses, explains what stopped the session and where to rewind, puts the prompt back in the box, and can start a fresh session to analyze the stop.",
   "userConfig": {
     "recovery": {
       "type": "string",
       "title": "After a refusal",
       "description": "rewind: open the built-in rewind menu on the refused prompt (no compaction). drop: remove the refused turn and refill the box automatically. keep: only refill the box.",
-      "options": ["rewind", "drop", "keep"],
+      "options": [
+        "rewind",
+        "drop",
+        "keep"
+      ],
       "default": "rewind"
+    },
+    "skillDir": {
+      "type": "string",
+      "title": "Forensics skill folder",
+      "description": "Folder of the skillz skill claude-code-safeguard-stop-forensics. Empty: the newest installed copy.",
+      "default": ""
     }
   }
 }

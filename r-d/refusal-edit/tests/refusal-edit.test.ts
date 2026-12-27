@@ -8,6 +8,9 @@ const refusal = { category: 'cyber', explanation: 'flagged by the classifier' }
 const msg = (role: 'user' | 'assistant', text: string, toolResults?: SessionMessage['toolResults']): SessionMessage =>
   ({ role, text, toolUses: [], ...(toolResults ? { toolResults } : {}) })
 
+const SCRIPT_OUT = '/t/session.jsonl\n  totals: notices=1\n  state: no reply\n  rewind point: the prompt of noon\n'
+const EXPLAINED = 'state: no reply\nrewind point: the prompt of noon\nRun /refusal-analyze for a fresh session that explains this.'
+
 // Stands in for the engine beneath the plugin; records toasts, fills and compactions.
 function engine(on: On, messages: SessionMessage[] = [], opts: { failCompaction?: boolean } = {}) {
   const seen = { filled: [] as string[], toasts: [] as string[], compactions: 0, commands: [] as string[], logs: [] as string[] }
@@ -33,6 +36,11 @@ function engine(on: On, messages: SessionMessage[] = [], opts: { failCompaction?
     seen.logs.push(e.text)
     return { value: undefined }
   })
+  on('session.info', () => ({ value: { transcriptPath: '/t/session.jsonl' } }))
+  on('process.run', (_, e) => {
+    const stdout = e.argv[0] === 'sh' ? '/skill\n' : SCRIPT_OUT
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('prompt.fill', (_, e) => {
     seen.filled.push(e.text)
@@ -56,7 +64,7 @@ for (const recovery of ['drop', 'keep'] as const) {
     expect(seen.filled).toEqual(['the flagged prompt'])
     expect(seen.compactions).toBe(recovery === 'drop' ? 1 : 0)
     expect(seen.commands).toEqual([])
-    expect(seen.logs).toEqual(seen.toasts)
+    expect(seen.logs).toEqual([...seen.toasts, EXPLAINED])
   })
 }
 
