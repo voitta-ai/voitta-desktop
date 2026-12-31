@@ -26,7 +26,7 @@ such as one continued after the app restarted: its pauses are unknown.
 import logging
 import time
 
-from middleware.base import Middleware, ProxyRequest
+from middleware.base import Middleware, ProxyRequest, ProxyResponse
 
 logger = logging.getLogger("voitta-desktop.optimizers")
 
@@ -83,16 +83,17 @@ class CacheLifetime(Middleware):
     def __init__(self, tracker, enabled: bool = False):
         self.tracker = tracker
         self.enabled = enabled
-        # thread id -> (start of its last request, it has paused past five minutes)
-        self._threads: dict[str, tuple[float, bool]] = {}
+        # thread id -> (start of its last answered request, it has paused past five minutes)
+        self._threads: dict[str, tuple[float | None, bool]] = {}
 
     def _paused(self, thread: str, messages: list, now: float) -> bool:
-        """Record this request; True once the thread has let a five-minute entry lapse,
-        or if it was already under way when first seen."""
+        """True once the thread has let a five-minute entry lapse, or if it was already
+        under way when first seen. The clock runs from the last answered request (see
+        on_response_started): one that failed did not touch the cache."""
         under_way = any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages)
-        last, paused = self._threads.pop(thread, (now, under_way))
-        retval = paused or now - last > SHORT_S
-        self._threads[thread] = (now, retval)
+        last, paused = self._threads.pop(thread, (None, under_way))
+        retval = paused or (last is not None and now - last > SHORT_S)
+        self._threads[thread] = (last, retval)
         if len(self._threads) > _MAX_THREADS:
             self._threads.pop(next(iter(self._threads)))
         return retval
@@ -105,10 +106,22 @@ class CacheLifetime(Middleware):
             return request
         sid = request.headers.get("X-Claude-Code-Session-Id", "")
         thread = self.tracker.peek_thread_id(sid, body)
-        if not sid or not is_headless(request.headers) or self._paused(thread, body["messages"], time.time()):
+        if not sid or not is_headless(request.headers):
+            return request
+        now = time.time()       # not monotonic(): on a Mac that stands still during sleep, and the cache does not
+        request.cache_use = (thread, now)
+        if self._paused(thread, body["messages"], now):
             return request
         shortened = shorten(body)
         if shortened is not body:
             request.json = shortened
             logger.info("CacheLifetime: 5-minute cache writes for %s", thread[:8])
         return request
+
+    async def on_response_started(self, request: ProxyRequest, response: ProxyResponse) -> ProxyResponse:
+        if request.cache_use and response.status == 200:
+            thread, started = request.cache_use
+            if thread in self._threads:
+                last, paused = self._threads[thread]
+                self._threads[thread] = (max(last or started, started), paused)
+        return response

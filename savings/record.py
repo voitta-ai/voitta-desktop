@@ -124,8 +124,10 @@ def _context_hash(body: dict) -> str:
 def _cache_ttl(body: dict) -> int:
     """Lifetime in seconds of the cache entries for the request's messages.
 
-    From the markers in ``messages``; from those on the system prompt and tools
-    if ``messages`` has none. 1h if any of them asks for it.
+    From the markers in ``messages`` and the top-level one, which marks the last
+    message; from those on the system prompt and tools if there are none. 1h if
+    any of them asks for it. Finds the markers that optimizers/cache_lifetime.py
+    changes.
     """
     def markers(items):
         for i in items if isinstance(items, list) else []:
@@ -133,9 +135,9 @@ def _cache_ttl(body: dict) -> int:
                 cc = i.get("cache_control")
                 if isinstance(cc, dict):
                     yield cc.get("ttl", "5m")
-                if i.get("type") == "tool_result":
-                    yield from markers(i.get("content"))
-    found = set()
+                yield from markers(i.get("content"))
+                yield from markers([i.get("source")])       # a document made of content blocks
+    found = set(markers([{"cache_control": body.get("cache_control")}]))
     for m in body.get("messages") or []:
         if isinstance(m, dict):
             found |= set(markers(m.get("content")))
