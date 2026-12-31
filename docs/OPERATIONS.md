@@ -512,7 +512,10 @@ prices and the size-to-token conversion apply to the whole history:
   Off is assumed to still read the system prompt and tools, because another
   session may have kept them cached; that is the conservative case, and only
   the messages are credited. Their tokens are estimated from their share of
-  the request's characters.
+  the request's characters. A re-read whose answer never arrives (a timeout, a
+  dropped connection) may still be billed; its cost is unknown and not in the
+  figure. Keep-warm stops for that conversation, so it happens at most once
+  until the window's next message.
 - **Not compared, and counted with the reason:** requests not answered by
   Anthropic or of a model/region the price table lacks; cache misses with no
   trim to explain them; requests after the client rewrote history (until the

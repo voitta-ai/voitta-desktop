@@ -59,6 +59,9 @@ def apply_link_plan(app, plan) -> LinkResult:
     # Connect → armed, so the next start re-arms after the quit-time disarm; Disconnect → not armed, so quit stops
     # touching settings.json.
     app.claude_link_armed = result.armed
+    keep_warm = getattr(app, "_keep_warm", None)
+    if keep_warm is not None and not result.armed:
+        keep_warm.forget()
     app._config.setdefault("claude_link", {})["armed"] = result.armed
     # An upstream the person had set (their own ANTHROPIC_BASE_URL) becomes Voitta's upstream, and a stale Voitta URL
     # saved there is replaced by Anthropic's. The running LLM proxy switches at once.

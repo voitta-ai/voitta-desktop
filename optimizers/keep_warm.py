@@ -14,6 +14,7 @@ conversation when:
   - no open Claude Code window has it (or that can't be told)
   - the last request was a while ago and the entry has expired (the computer slept)
   - a re-read is refused, or finds the cache already gone
+  - Claude Code is disconnected from this app
 
 Only what was sent "as is" to Anthropic is re-sent, with the headers it came
 with. They are held in memory and never written anywhere, so nothing is kept
@@ -187,21 +188,37 @@ class KeepWarm(Middleware):
         if not self.enabled:
             self._idle.clear()
             return
-        for session, idle in list(self._idle.items()):
-            under_way = any(s == session for _, s in self._started.values())
-            if idle.age() < PING_S or under_way or not self.enabled or self._idle.get(session) is not idle:
-                continue
-            try:
-                why = await self._stop_reason(session, idle) or await self._ping(http, session, idle)
-            except Exception as e:
-                logger.exception("KeepWarm: re-reading %s failed", session[:8])
-                why = f"an error ({type(e).__name__})"
-            if why:
-                logger.info("KeepWarm: %s no longer kept warm: %s", session[:8], why)
-                if self._idle.get(session) is idle:
-                    del self._idle[session]
+        # Together, so that one slow answer can't make another conversation miss its hour.
+        await asyncio.gather(*(self._reread(http, session, idle) for session, idle in list(self._idle.items())
+                               if self._due(session, idle)))
+
+    def forget(self) -> None:
+        """Keep nothing warm that was seen so far: Claude Code was disconnected, so its windows may
+        go on without us. A window that still sends requests here is picked up again."""
+        self._idle.clear()
+
+    def _due(self, session: str, idle: _Idle) -> bool:
+        under_way = any(s == session for _, s in self._started.values())
+        retval = self.enabled and self._idle.get(session) is idle and idle.age() >= PING_S and not under_way
+        return retval
+
+    async def _reread(self, http: ClientSession, session: str, idle: _Idle) -> None:
+        try:
+            why = await self._stop_reason(session, idle)
+            # Asked again: things may have changed while _stop_reason looked for the window.
+            if not why and self._due(session, idle):
+                why = await self._ping(http, session, idle)
+        except Exception as e:
+            logger.exception("KeepWarm: re-reading %s failed", session[:8])
+            why = f"an error ({type(e).__name__})"
+        if why:
+            logger.info("KeepWarm: %s no longer kept warm: %s", session[:8], why)
+            if self._idle.get(session) is idle:
+                self._idle.pop(session, None)
 
     async def _stop_reason(self, session: str, idle: _Idle) -> str:
+        # The only wait comes first, so that what follows still holds when the re-read is sent.
+        is_open = await asyncio.to_thread(window_is_open, session)
         retval = ""
         if idle.age() > LATEST_S:
             retval = "too late to re-read it before it expires"
@@ -209,7 +226,7 @@ class KeepWarm(Middleware):
             retval = f"idle through {MAX_PINGS} re-reads"
         elif self.upstream() != ANTHROPIC or not self.is_as_is(session):
             retval = "its requests now go elsewhere"
-        elif not await asyncio.to_thread(window_is_open, session):
+        elif not is_open:
             retval = "no open window has it"
         return retval
 
@@ -224,7 +241,7 @@ class KeepWarm(Middleware):
         started = idle.last[0]
         idle.pings += 1
         try:
-            async with http.post(self.upstream() + idle.path, data=data, headers=idle.headers,
+            async with http.post(ANTHROPIC + idle.path, data=data, headers=idle.headers,
                                  allow_redirects=False) as response:
                 status, text = response.status, await response.text()
         except (OSError, ClientError, asyncio.TimeoutError) as e:
