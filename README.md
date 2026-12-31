@@ -261,9 +261,16 @@ In live runs on 2026-12-30 it cost 19% to 22% less than off by Claude Code's
 estimate, on Sonnet 5.5 and Opus 5.6, with answers as good: a task of 8 prompts
 (5 runs each way per model) and one of 55 commands (3 runs each way per model).
 None of those runs paused for five minutes. One pause of five minutes to an hour
-rewrites the run's prompt and usually costs more than the setting saved: 16% to
-18% more in a simulation, not tested live. Details are in
+rewrites the run's prompt and costs more than the setting saved: 21% more for
+the whole run in a live test with one six-minute pause (Sonnet 5.5, 3 runs each
+way). Details are in
 [issue #19](https://github.com/voitta-ai/voitta-desktop/issues/19).
+
+Claude Code can do this itself: start a run with
+`CLAUDE_CODE_PROMPT_CACHE_TTL=5m claude -p`. This setting adds two things: it
+applies to every `claude -p` run without changing how you start it, and it goes
+back to the one-hour cache for a conversation once that conversation has paused
+for more than five minutes.
 
 ## Setup
 
