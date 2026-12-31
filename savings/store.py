@@ -17,7 +17,7 @@ import paths
 DB_PATH = paths.ROOT / "savings.db"     # under VOITTA_DESKTOP_HOME when set (tests)
 
 ROW_FIELDS = (
-    "ts", "thread", "session", "segment", "model", "speed", "geo", "priced", "kind", "moved", "ttl",
+    "ts", "thread", "session", "segment", "model", "speed", "geo", "priced", "kind", "moved", "ttl", "ttl_off",
     "input", "read", "w1h", "w5m", "output", "p_prev", "c_prev",
     # growth since the previous request (calibration)
     "g_out", "g_think", "g_chars", "g_pixels", "g_unknown", "calib",
@@ -33,10 +33,16 @@ ROW_FIELDS = (
 _TEXT = {"thread", "session", "segment", "model", "speed", "geo", "kind", "fetch_model", "fetch_speed",
          "attrib", "mismatch"}
 
+
+def _column_type(f: str) -> str:
+    retval = "TEXT" if f in _TEXT else "REAL" if f == "ts" else "INTEGER"
+    return retval
+
+
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS rows (
     id INTEGER PRIMARY KEY,
-    {", ".join(f + (" TEXT" if f in _TEXT else " REAL" if f == "ts" else " INTEGER") for f in ROW_FIELDS)}
+    {", ".join(f"{f} {_column_type(f)}" for f in ROW_FIELDS)}
 );
 CREATE INDEX IF NOT EXISTS rows_segment ON rows(segment, id);
 CREATE INDEX IF NOT EXISTS rows_ts ON rows(ts);
@@ -64,6 +70,12 @@ class Store:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(_SCHEMA)
+            # A savings.db made by an earlier version lacks the fields added since;
+            # its rows get NULL there.
+            have = {r["name"] for r in self._db.execute("PRAGMA table_info(rows)")}
+            for f in ROW_FIELDS:
+                if f not in have:
+                    self._db.execute(f"ALTER TABLE rows ADD COLUMN {f} {_column_type(f)}")
 
     def close(self) -> None:
         with self._lock:

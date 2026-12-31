@@ -16,6 +16,8 @@ class ProxyRequest:
     _json: dict | None = field(default=None, repr=False)
     # Host that answered (set by the proxy once the upstream responds).
     answered_by: str = ""
+    # (thread id, when the request came in), set by optimizers/cache_lifetime.py.
+    cache_use: tuple[str, float] | None = None
 
     @property
     def json(self) -> dict | None:
