@@ -241,15 +241,6 @@ a spread. That is why the optimizer is off by default. To turn it on, tick
 **Optimize context** in the menu or in Settings; settings you saved earlier
 are kept.
 
-A separate setting, **Five-minute cache for unattended runs** (Settings, off by
-default), edits no content. On a subscription login Claude Code asks for the
-one-hour prompt cache, written at 2x the input price; this asks for the
-five-minute one, written at 1.25x, in `claude -p` runs.
-Interactive windows are left alone, and with an API key there is nothing to
-change. One pause of five minutes to an hour inside such a run rewrites its
-prompt and usually costs more than the setting saved. Its effect on the bill has not been
-measured live yet.
-
 While it is on, Settings → Info shows what it actually did to the bill over
 the last 7 days, measured from the usage Anthropic reports for each request:
 the cost as billed against the cost of the same requests with nothing removed,
@@ -259,6 +250,20 @@ rewrites its trims caused, the cost of fetching content back, and how many
 requests could not be compared and why. A conversation that would already
 have compacted without the optimizer is counted as context gained, not in
 dollars. On a subscription these are estimates of usage, not charges.
+
+A separate setting, **Five-minute cache for unattended runs** (Settings, off by
+default), edits no content. On a subscription login Claude Code asks for the
+one-hour prompt cache, written at 2x the input price; this asks for the
+five-minute one, written at 1.25x, in `claude -p` runs. Interactive windows are
+left alone, and with an API key there is nothing to change.
+
+In live runs on 2026-12-30 it cost 19% to 22% less than off by Claude Code's
+estimate, on Sonnet 5.5 and Opus 5.6, with answers as good: a task of 8 prompts
+(5 runs each way per model) and one of 55 commands (3 runs each way per model).
+None of those runs paused for five minutes. One pause of five minutes to an hour
+rewrites the run's prompt and usually costs more than the setting saved: 16% to
+18% more in a simulation, not tested live. Details are in
+[issue #19](https://github.com/voitta-ai/voitta-desktop/issues/19).
 
 ## Setup
 

@@ -11,7 +11,7 @@ import sys
 
 from price import HIT, LONG_S, PRICES, threads, usd
 
-REACH_S = 8 * 3300 + LONG_S     # the longest pause that keep-warm's 8 re-reads bridge
+REACH_S = 8 * 3300 + LONG_S     # the longest pause that 8 re-reads, 55 minutes apart, bridge (price.py's warm8)
 BUCKETS = ((LONG_S, "up to 60 min"), (REACH_S, "1 h to 8.3 h"), (86400, "8.3 h to 24 h"), (float("inf"), "over 24 h"))
 
 
