@@ -169,6 +169,7 @@ class AppBase(MCPLifecycleMixin):
         from optimizers import OptimizerPipeline, configure_tool_window
         from optimizers.bash_compress import BashCompressor
         from optimizers.cache_lifetime import CacheLifetime
+        from optimizers.keep_warm import KeepWarm
         from optimizers.image import ImageOptimizer
         from optimizers.thinking import ThinkingOptimizer
         from optimizers.tool_result import ToolResultOptimizer
@@ -218,6 +219,7 @@ class AppBase(MCPLifecycleMixin):
         )
         configure_tool_window(self._optimizer_pipeline.optimizers, time_cfg)
         self._cache_lifetime = CacheLifetime(self._tracker, enabled=bool(opt_cfg.get("short_cache", False)))
+        self._keep_warm = KeepWarm(self._tracker, enabled=bool(opt_cfg.get("keep_warm", False)))
         self._cache_sim = CacheSimulator(tracker=self._tracker)
         # What the optimizer does to the bill, measured from billed usage.
         # Prices are read once from Anthropic's pricing page, in the background;
@@ -232,6 +234,8 @@ class AppBase(MCPLifecycleMixin):
             logging.getLogger("voitta-desktop.savings").exception("savings ledger unavailable")
             self._ledger = None
         self._tracker.ledger = self._ledger
+        if self._ledger is not None:
+            self._keep_warm.on_ping = self._ledger.reread
         # LLM accounts: which upstream each Claude Code window's requests go
         # to, after the middleware above. "As is" (the default) changes nothing.
         self._llm = LlmAccounts(port=self.llm_proxy_port)
@@ -245,11 +249,14 @@ class AppBase(MCPLifecycleMixin):
                 self._optimizer_pipeline,
                 self._cache_lifetime,
                 self._cache_sim,
+                self._keep_warm,
             ],
             port=self.llm_proxy_port,
             upstream_url=self.llm_upstream_url,
             llm=self._llm,
         )
+        self._keep_warm.upstream = lambda: self._proxy.upstream_url
+        self._keep_warm.is_as_is = self._llm.is_as_is
         self._proxy_running = False
 
     # ── Background servers ───────────────────────────────────────────────
@@ -290,6 +297,7 @@ class AppBase(MCPLifecycleMixin):
             self._stop_mcp_subprocesses()
             raise
         runtime.spawn(self._request_logger._watch_pending(), name="request-watchdog")
+        runtime.spawn(self._keep_warm.run(), name="keep-warm")
 
         self._rearm_claude_link_if_intended()
         lifecycle.register_cleanup(self._disarm_claude_link_on_quit, "disarm_claude_link")

@@ -176,6 +176,7 @@ class AnthropicProxy:
                 if decision:
                     decision.as_is_done(upstream_resp.status, self._upstream_host)
                 proxy_req.answered_by = self._upstream_host
+                proxy_req.as_is = True
 
             resp_headers = {k: v for k, v in upstream_resp.headers.items() if k.lower() not in HOP_BY_HOP}
             proxy_resp = ProxyResponse(status=upstream_resp.status, headers=resp_headers)

@@ -18,6 +18,8 @@ class ProxyRequest:
     answered_by: str = ""
     # (thread id, when the request came in), set by optimizers/cache_lifetime.py.
     cache_use: tuple[str, float] | None = None
+    # Forwarded to the upstream with the client's own login, not to an LLM account.
+    as_is: bool = False
 
     @property
     def json(self) -> dict | None:
